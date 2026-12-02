@@ -1,23 +1,24 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import { updateQuantity } from "@/app/actions/cart";
 import { saveForLater } from "@/app/actions/wishlist";
-import { type AddressOption, CheckoutButton } from "@/components/checkout-button";
-import { addressLines, listAddresses } from "@/lib/addresses";
-import { MAX_QUANTITY, readCart } from "@/lib/cart";
-import { coverUrl, getBookDetails } from "@/lib/openlibrary";
-import { FREE_SHIPPING_FROM_CENTS, formatPrice, priceCentsFor, STANDARD_SHIPPING_CENTS } from "@/lib/pricing";
+import { BookCover } from "@/components/book-cover";
+import { LockIcon } from "@/components/icons";
+import { AVAILABILITY_LABEL, authorLine, bookPath } from "@/lib/books";
+import { readCartLines } from "@/lib/cart";
+import { countryName, deliveryZoneOf } from "@/lib/countries";
+import { DELIVERY, formatPrice, shippingCentsFor } from "@/lib/pricing";
 import { getCurrentUser } from "@/lib/session";
+import { likelyDeliveryCountry } from "@/lib/visitor";
 
-export const metadata: Metadata = { title: "Your cart" };
+export const metadata: Metadata = { title: "Your cart", robots: { index: false } };
 
 export default function CartPage() {
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 py-12 font-sans">
-      <h1 className="text-3xl font-bold tracking-tight">Your cart</h1>
-      <Suspense fallback={<p className="mt-8 text-zinc-500">Loading your cart…</p>}>
+    <main className="wrap page">
+      <h1 className="page-title">Your cart</h1>
+      <Suspense fallback={<div className="skeleton mt-6 h-72" />}>
         <CartContents />
       </Suspense>
     </main>
@@ -25,120 +26,147 @@ export default function CartPage() {
 }
 
 async function CartContents() {
-  const cart = await readCart();
-  const signedIn = Boolean(await getCurrentUser()); // "Save for later" needs an account
+  // Prices and stock come from the database as they are right now. The cart itself only holds
+  // book IDs and quantities, so a visitor can't change what they pay.
+  const [lines, user] = await Promise.all([readCartLines(), getCurrentUser()]);
 
-  if (cart.length === 0) {
+  if (lines.length === 0) {
     return (
-      <div className="mt-8">
-        <p className="text-zinc-500">Your cart is empty.</p>
-        <Link href="/" className="mt-4 inline-block underline">
-          Browse books
-        </Link>
+      <div className="mt-6">
+        <p className="lead">Your cart is empty. Here are two good places to start filling it.</p>
+        <p className="mt-6 flex flex-wrap gap-3">
+          <Link href="/c/bestsellers" className="btn btn-primary">
+            Browse the bestsellers
+          </Link>
+          <Link href="/c/deals" className="btn btn-secondary">
+            See the deals
+          </Link>
+        </p>
       </div>
     );
   }
 
-  // Prices are worked out here, on the server, from the book data.
-  // The cookie only holds IDs and quantities, so a visitor can't change what they pay.
-  const lines = (
-    await Promise.all(
-      cart.map(async (item) => {
-        const result = await getBookDetails(item.bookId);
-        if (result.status !== "found") return null; // book disappeared: leave it out
-        const unitPrice = priceCentsFor(result.book.id, result.book.pages);
-        return { ...item, book: result.book, unitPrice, lineTotal: unitPrice * item.quantity };
-      }),
-    )
-  ).filter((line) => line !== null);
-
-  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const subtotal = lines.reduce((sum, line) => sum + (line.problem === "out-of-stock" ? 0 : line.lineTotalCents), 0);
+  const blocked = lines.some((line) => line.problem);
+  // Delivery as it would be to the likeliest country; the checkout prices the real address.
+  const country = await likelyDeliveryCountry(user?.id);
+  const standardShipping = shippingCentsFor("standard", subtotal, country);
+  const freeFromCents = DELIVERY[deliveryZoneOf(country)].standard.freeFromCents;
+  const missingForFree = freeFromCents === null ? 0 : freeFromCents - subtotal;
 
   return (
-    <>
-      <ul className="mt-8 divide-y divide-zinc-200 dark:divide-zinc-800">
-        {lines.map((line) => (
-          <li key={line.bookId} className="flex gap-4 py-4">
-            <Link
-              href={`/books/${line.bookId}`}
-              className="relative h-24 w-16 shrink-0 overflow-hidden rounded bg-zinc-200 dark:bg-zinc-800"
-            >
-              {line.book.coverId && (
-                <Image src={coverUrl(line.book.coverId)} alt="" fill sizes="64px" className="object-cover" />
-              )}
+    <div className="mt-6 grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+      <ul className="divide-y divide-line border-y border-line">
+        {lines.map(({ book, quantity, lineTotalCents, limit, problem }) => (
+          <li key={book.id} className="flex gap-4 py-5">
+            <Link href={bookPath(book)} className="block w-20 shrink-0 self-start sm:w-24" tabIndex={-1} aria-hidden="true">
+              <BookCover id={book.id} title={book.title} author={book.authors[0]} src={book.coverUrl} isbn={book.isbn} />
             </Link>
 
-            <div className="flex flex-1 flex-col justify-between gap-2">
-              <div>
-                <Link href={`/books/${line.bookId}`} className="font-semibold hover:underline">
-                  {line.book.title}
-                </Link>
-                <p className="text-sm text-zinc-500">{formatPrice(line.unitPrice)} each</p>
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
+                <div className="min-w-0">
+                  <Link href={bookPath(book)} className="font-serif text-lg leading-snug font-semibold hover:underline">
+                    {book.title}
+                  </Link>
+                  <p className="text-[0.9375rem] text-muted">
+                    {authorLine(book.authors)}, {book.format.toLowerCase()}
+                  </p>
+                </div>
+                <p className="text-right">
+                  <span className="block text-lg font-bold tabular-nums">{formatPrice(lineTotalCents)}</span>
+                  {quantity > 1 && <span className="block text-sm text-muted tabular-nums">{formatPrice(book.priceCents)} each</span>}
+                </p>
               </div>
 
+              {problem === "out-of-stock" ? (
+                <p className="notice notice-error w-fit py-1.5 text-sm font-medium">This book sold out since you added it. Remove it to continue.</p>
+              ) : problem === "too-many" ? (
+                <p className="notice notice-error w-fit py-1.5 text-sm font-medium">
+                  Only {limit} {limit === 1 ? "copy is" : "copies are"} left. Lower the quantity to continue.
+                </p>
+              ) : (
+                <p className={`text-sm ${book.availability === "in_stock" ? "text-ok" : "text-warn"}`}>{AVAILABILITY_LABEL[book.availability]}</p>
+              )}
+
               {/* A plain form: works even before the page's JavaScript has loaded. */}
-              <form action={updateQuantity} className="flex items-center gap-2 text-sm">
-                <input type="hidden" name="bookId" value={line.bookId} />
-                <button
-                  name="quantity"
-                  value={line.quantity - 1}
-                  aria-label="One less"
-                  className="h-8 w-8 rounded border border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                >
-                  −
-                </button>
-                <span className="w-6 text-center">{line.quantity}</span>
-                <button
-                  name="quantity"
-                  value={line.quantity + 1}
-                  disabled={line.quantity >= MAX_QUANTITY}
-                  aria-label="One more"
-                  className="h-8 w-8 rounded border border-zinc-300 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                >
-                  +
-                </button>
-                <button name="quantity" value={0} className="ml-4 text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100">
+              <form action={updateQuantity} className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
+                <input type="hidden" name="bookId" value={book.id} />
+                <span className="inline-flex items-center rounded-md border border-ink/25">
+                  <button name="quantity" value={quantity - 1} aria-label={`One copy less of ${book.title}`} className="grid size-10 cursor-pointer place-items-center rounded-l-md text-lg hover:bg-mist">
+                    −
+                  </button>
+                  <span className="min-w-9 text-center font-semibold tabular-nums" aria-label={`Quantity: ${quantity}`}>
+                    {quantity}
+                  </span>
+                  <button
+                    name="quantity"
+                    value={quantity + 1}
+                    disabled={quantity >= limit}
+                    aria-label={`One copy more of ${book.title}`}
+                    className="grid size-10 cursor-pointer place-items-center rounded-r-md text-lg hover:bg-mist disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    +
+                  </button>
+                </span>
+                <button name="quantity" value={0} className="btn-text">
                   Remove
                 </button>
-                {signedIn && (
+                {user && (
                   // formAction sends this one button's click to a different action than the rest of the form.
-                  <button formAction={saveForLater} className="text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100">
+                  <button formAction={saveForLater} className="btn-text">
                     Save for later
                   </button>
                 )}
               </form>
             </div>
-
-            <p className="font-semibold">{formatPrice(line.lineTotal)}</p>
           </li>
         ))}
       </ul>
 
-      <div className="mt-6 flex items-center justify-between border-t border-zinc-200 pt-6 text-lg dark:border-zinc-800">
-        <span>Subtotal</span>
-        <span className="font-semibold">{formatPrice(subtotal)}</span>
-      </div>
-      <p className="mt-1 text-sm text-zinc-500">
-        Standard shipping {formatPrice(STANDARD_SHIPPING_CENTS)}, free from {formatPrice(FREE_SHIPPING_FROM_CENTS)}.
-        You choose the shipping method on the payment page.
-      </p>
+      <aside className="panel lg:sticky lg:top-6" aria-label="Summary">
+        <h2 className="section-title">Summary</h2>
+        <dl className="mt-4 space-y-1.5 text-[0.9375rem]">
+          <div className="flex justify-between text-ink-soft">
+            <dt>Books</dt>
+            <dd className="tabular-nums">{formatPrice(subtotal)}</dd>
+          </div>
+          <div className="flex justify-between text-ink-soft">
+            <dt>Standard delivery to {countryName(country)}</dt>
+            <dd className="tabular-nums">{standardShipping === 0 ? "Free" : formatPrice(standardShipping)}</dd>
+          </div>
+          <div className="flex justify-between border-t border-line pt-2 text-lg font-bold">
+            <dt>Total</dt>
+            <dd className="tabular-nums">{formatPrice(subtotal + standardShipping)}</dd>
+          </div>
+        </dl>
 
-      <SignedInCheckout />
-    </>
+        {missingForFree > 0 ? (
+          <p className="notice mt-4 text-sm">
+            Add <strong>{formatPrice(missingForFree)}</strong> more and standard delivery is free.
+          </p>
+        ) : (
+          <p className="notice notice-ok mt-4 text-sm">Your order qualifies for free standard delivery.</p>
+        )}
+
+        {blocked ? (
+          <p className="notice notice-error mt-4 text-sm font-medium">Sort out the books marked in red to continue to the checkout.</p>
+        ) : (
+          <Link href="/checkout" className="btn btn-buy btn-block mt-5 min-h-12 text-base">
+            <LockIcon />
+            Go to checkout
+          </Link>
+        )}
+        <p className="mt-3 text-sm text-muted">You choose the address (in any of more than 200 countries) and the delivery method next, and check the whole order before paying.</p>
+        {!user && (
+          <p className="mt-3 text-sm text-muted">
+            <Link href="/sign-in?next=/cart" className="link">
+              Sign in
+            </Link>{" "}
+            to use your saved addresses, or continue as a guest.
+          </p>
+        )}
+      </aside>
+    </div>
   );
-}
-
-// Guests get the plain button (they type everything on the payment page). Signed-in customers
-// also choose one of their saved addresses, with the default one picked already.
-async function SignedInCheckout() {
-  const user = await getCurrentUser();
-  if (!user) return <CheckoutButton />;
-
-  const saved = await listAddresses(user.id);
-  const options: AddressOption[] = saved.map((address) => ({
-    id: address.id,
-    title: address.label ? `${address.label} · ${address.fullName}` : address.fullName,
-    summary: addressLines(address).join(", "),
-  }));
-  return <CheckoutButton addresses={options} defaultAddressId={saved.find((a) => a.isDefault)?.id} />;
 }

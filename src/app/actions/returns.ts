@@ -9,7 +9,8 @@ import { orders, returnItems, returns } from "@/db/schema";
 import { returnStartedEmail } from "@/emails/returns";
 import { sendEmail } from "@/lib/email";
 import { getOrderDetails } from "@/lib/orders";
-import { planReturnTrip, RETURN_REASONS, type ReturnReason, refundFor } from "@/lib/return-rules";
+import { planReturnTrip } from "@/lib/courier";
+import { RETURN_REASONS, type ReturnReason, RETURN_WINDOW_DAYS, refundFor } from "@/lib/return-rules";
 import { getReturn, ownsOrder, returnableLines, returnWindow } from "@/lib/returns";
 import { getCurrentUser } from "@/lib/session";
 
@@ -26,10 +27,10 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
   if (!user) redirect(`/sign-in?next=${encodeURIComponent(`/orders/${orderId}/return`)}`);
 
   const order = await getOrderDetails(orderId);
-  if (!order || order.status !== "paid" || !ownsOrder(user, order)) return { error: "This order doesn't exist." };
+  if (!order || !ownsOrder(user, order)) return { error: "This order doesn't exist." };
   const timing = returnWindow(order);
   if (!timing.ok) {
-    return { error: timing.why === "too-late" ? "The 30-day return window for this order has closed." : "You can return books once they've been delivered." };
+    return { error: timing.why === "too-late" ? `The ${RETURN_WINDOW_DAYS}-day return window for this order has closed.` : "You can return books once they've been delivered." };
   }
 
   const reason = String(form.get("reason") ?? "") as ReturnReason;
@@ -67,7 +68,7 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
         refundCents: refund.totalCents,
         includesShipping: refund.shippingCents > 0,
         createdAt: startedAt,
-        ...planReturnTrip(startedAt),
+        ...planReturnTrip(startedAt, order.shippingAddress?.country),
       })
       .returning({ id: returns.id });
     await tx.insert(returnItems).values(chosen.map((line) => ({ ...line, returnId: created.id })));
@@ -79,7 +80,7 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
   after(async () => {
     try {
       const ret = await getReturn(result.id);
-      if (ret && order.email && process.env.SITE_URL) await sendEmail({ to: order.email, ...returnStartedEmail(ret, process.env.SITE_URL) });
+      if (ret && order.email && process.env.SITE_URL) await sendEmail({ to: order.email, ...returnStartedEmail({ ...ret, timeZone: order.timeZone }, process.env.SITE_URL) });
     } catch (error) {
       console.error("Could not send the return email:", error);
     }

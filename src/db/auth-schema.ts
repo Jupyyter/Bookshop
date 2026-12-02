@@ -23,6 +23,10 @@ export const users = pgTable("users", {
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
+  // From Better Auth's username plugin. `username` is lowercase and unique (what sign-in compares);
+  // `displayUsername` keeps the capitals as typed. Accounts made with Google have neither.
+  username: text("username").unique(),
+  displayUsername: text("display_username"),
 });
 
 export const sessions = pgTable(

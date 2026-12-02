@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
+import { CloseIcon } from "@/components/icons";
 import { MAX_COMPARE } from "@/lib/compare";
 
 // The list of books picked for comparing. It lives in this browser's localStorage (no account
@@ -31,7 +32,7 @@ function read(): Picked[] {
     // Anything could be in storage (an older version, a curious user), so keep only valid entries.
     if (Array.isArray(parsed)) {
       list = parsed
-        .filter((item): item is Picked => typeof item?.id === "string" && /^OL\d+W$/.test(item.id) && typeof item?.title === "string")
+        .filter((item): item is Picked => typeof item?.id === "string" && /^\d{1,12}$/.test(item.id) && typeof item?.title === "string")
         .slice(0, MAX_COMPARE);
     }
   } catch {}
@@ -74,13 +75,16 @@ export function CompareToggle({ bookId, title }: { bookId: string; title: string
   const full = list.length >= MAX_COMPARE;
 
   return (
-    <label className={`inline-flex items-center gap-2 text-sm ${!picked && full ? "text-zinc-400" : ""}`} title={!picked && full ? `You can compare up to ${MAX_COMPARE} books` : undefined}>
+    <label
+      className={`inline-flex min-h-11 cursor-pointer items-center gap-2 text-[0.9375rem] font-semibold ${!picked && full ? "cursor-not-allowed text-muted" : ""}`}
+      title={!picked && full ? `You can compare up to ${MAX_COMPARE} books` : undefined}
+    >
       <input
         type="checkbox"
         checked={picked}
         disabled={!picked && full}
         onChange={() => (picked ? remove(bookId) : write([...read(), { id: bookId, title }]))}
-        className="h-4 w-4"
+        className="size-[1.125rem] accent-brand"
       />
       Compare
     </label>
@@ -96,28 +100,28 @@ export function CompareTray() {
 
   return (
     <>
-      <div className="h-20 print:hidden" aria-hidden="true" /> {/* room, so the bar never covers the end of a page */}
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t print:hidden border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-6 py-3 font-sans text-sm">
-          <span className="font-semibold">Compare:</span>
+      <div className="h-24 print:hidden" aria-hidden="true" /> {/* room, so the bar never covers the end of a page */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t-[3px] border-ink bg-paper shadow-lift print:hidden" role="region" aria-label="Books picked to compare">
+        <div className="wrap flex flex-wrap items-center gap-2.5 py-3 text-[0.9375rem]">
+          <span className="font-semibold">Compare</span>
           {list.map((book) => (
-            <span key={book.id} className="flex max-w-48 items-center gap-1 rounded-full bg-zinc-100 py-1 pr-1 pl-3 dark:bg-zinc-800">
+            <span key={book.id} className="tag max-w-52 py-0 pr-0.5 pl-3">
               <span className="truncate">{book.title}</span>
-              <button type="button" onClick={() => remove(book.id)} aria-label={`Remove ${book.title} from compare`} className="rounded-full px-1.5 hover:bg-zinc-200 dark:hover:bg-zinc-700">
-                ×
+              <button type="button" onClick={() => remove(book.id)} aria-label={`Remove ${book.title} from the comparison`} className="grid size-8 cursor-pointer place-items-center rounded-full hover:bg-line">
+                <CloseIcon className="size-3.5" />
               </button>
             </span>
           ))}
           <span className="ml-auto flex items-center gap-4">
-            <button type="button" onClick={() => write([])} className="text-zinc-500 underline">
+            <button type="button" onClick={() => write([])} className="btn-text">
               Clear
             </button>
             {list.length >= 2 ? (
-              <Link href={compareUrl(list.map((book) => book.id))} className="rounded-lg bg-zinc-900 px-4 py-2 font-medium text-white dark:bg-white dark:text-zinc-900">
+              <Link href={compareUrl(list.map((book) => book.id))} className="btn btn-primary btn-sm">
                 Compare {list.length} books
               </Link>
             ) : (
-              <span className="text-zinc-500">Pick one more book</span>
+              <span className="text-muted">Pick one more book</span>
             )}
           </span>
         </div>
@@ -138,7 +142,7 @@ export function RemoveFromCompare({ bookId, ids }: { bookId: string; ids: string
         const rest = ids.filter((id) => id !== bookId);
         router.replace(rest.length > 0 ? compareUrl(rest) : "/compare");
       }}
-      className="text-sm text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100"
+      className="btn-text"
     >
       Remove
     </button>

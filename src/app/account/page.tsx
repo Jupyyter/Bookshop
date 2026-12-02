@@ -2,149 +2,216 @@ import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 import { Suspense } from "react";
-import { ChangePasswordForm, ConnectGoogleButton, Notice, SignOutButton } from "@/components/auth-forms";
+import { AccountDetails } from "@/components/account-details";
+import { AccountPanel } from "@/components/account-panel";
+import { AddressBook } from "@/components/address-book";
+import { Notice, SignOutButton } from "@/components/auth-forms";
+import { OrderRows } from "@/components/order-rows";
+import { SavedCards } from "@/components/saved-cards";
+import { SeeAll } from "@/components/see-all";
 import { db } from "@/db";
-import { accounts } from "@/db/schema";
+import { accounts, MAX_ADDRESSES } from "@/db/schema";
 import { addressLines, listAddresses } from "@/lib/addresses";
 import { googleSignInEnabled } from "@/lib/auth";
-import { progressFor } from "@/lib/courier";
-import { formatDate, formatDateTime } from "@/lib/dates";
-import { listOrdersForUser } from "@/lib/orders";
+import { formatDate } from "@/lib/dates";
+import { listOrdersForUser, orderNumber } from "@/lib/orders";
 import { formatPrice } from "@/lib/pricing";
+import { listReturnsForUser, processDueRefunds, returnProgress } from "@/lib/returns";
+import { listSavedCards } from "@/lib/saved-cards";
 import { getCurrentUser } from "@/lib/session";
+import { SITE_NAME } from "@/lib/site";
+import { guessCountry, viewerTimeZone } from "@/lib/visitor";
 
-export const metadata: Metadata = { title: "Your account" };
+export const metadata: Metadata = { title: "Your account", robots: { index: false } };
 
-type SearchParams = PageProps<"/account">["searchParams"];
+type Props = PageProps<"/account">;
 
-export default function AccountPage({ searchParams }: PageProps<"/account">) {
+// Everything about the account on one page, as boxes side by side: who you are, your latest orders
+// and returns, a couple of addresses and cards. "See all" opens the rest in a pop-up, and adding or
+// changing something happens in a pop-up too; only an order's or a return's own page (with its
+// tracking) is somewhere else.
+const PREVIEW = 3; // orders and returns shown before "See all"
+
+export default function AccountPage({ searchParams }: Props) {
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 py-12 font-sans">
-      <Suspense fallback={<p className="text-zinc-500">Loading your account…</p>}>
+    <main className="wrap page">
+      <Suspense fallback={<div className="skeleton h-96" />}>
         <AccountContent searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function AccountContent({ searchParams }: { searchParams: SearchParams }) {
+async function AccountContent({ searchParams }: Pick<Props, "searchParams">) {
   await connection();
 
-  const { error } = await searchParams;
+  const { error, card } = await searchParams;
   const user = await getCurrentUser();
   if (!user) {
     // The "confirm your email" link lands here. If its token was bad, Better Auth adds ?error=…
     redirect(error ? "/sign-in?error=invalid_link" : "/sign-in?next=/account");
   }
+  after(processDueRefunds); // once this page is sent: refund any returns whose books have arrived
 
-  const [orders, savedAddresses, signInMethods] = await Promise.all([
+  const [orders, savedAddresses, returns, signInMethods, timeZone, country] = await Promise.all([
     listOrdersForUser(user),
     listAddresses(user.id),
-    // How this account can sign in: "credential" is email + password, "google" is Google.
+    listReturnsForUser(user.id),
+    // How this account can sign in: "credential" is a password, "google" is Google.
     db.select({ providerId: accounts.providerId }).from(accounts).where(eq(accounts.userId, user.id)),
+    viewerTimeZone(),
+    guessCountry(),
   ]);
-  const recent = orders.slice(0, 3);
-  const defaultAddress = savedAddresses.find((address) => address.isDefault);
-  const hasPassword = signInMethods.some((method) => method.providerId === "credential");
-  const hasGoogle = signInMethods.some((method) => method.providerId === "google");
+  const displayName = user.displayUsername || user.username || user.name;
+  const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? "";
+
+  const returnRows = (list: typeof returns) => (
+    <ul className="divide-y divide-line">
+      {list.map((ret) => {
+        const progress = returnProgress(ret);
+        return (
+          <li key={ret.id}>
+            <Link href={`/account/returns/${ret.id}`} className="group block py-2 text-[0.9375rem]">
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="font-semibold whitespace-nowrap group-hover:underline">Return {ret.returnCode}</span>
+                <span className="font-bold tabular-nums">{formatPrice(ret.refundCents)}</span>
+              </span>
+              <span className="mt-0.5 flex items-center justify-between gap-3">
+                <span className="min-w-0 truncate text-sm text-muted">
+                  {formatDate(ret.createdAt, timeZone)}, order {orderNumber(ret.orderId)}
+                </span>
+                <span className={`tag shrink-0 ${progress.step === 3 ? "tag-ok" : ""}`}>{progress.label}</span>
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Hello, {user.name}</h1>
-          <p className="mt-1 text-zinc-500">
-            {user.email} · customer since {formatDate(user.createdAt)}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="page-title">Hello, {displayName}</h1>
         <SignOutButton />
       </div>
 
       {typeof error === "string" && (
-        <div className="mt-6">
+        <div className="mt-4">
           <Notice>{linkErrorMessage(error)}</Notice>
         </div>
       )}
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2 md:grid-cols-4">
-        <Tile href="/orders" title="Your orders">
-          {orders.length === 0 ? "No orders yet" : `${orders.length} ${orders.length === 1 ? "order" : "orders"}`}
-        </Tile>
-        <Tile href="/account/addresses" title="Addresses">
-          {defaultAddress ? addressLines(defaultAddress).slice(0, 2).join(", ") : "Save where your books should go"}
-        </Tile>
-        <Tile href="/account/cards" title="Saved cards">
-          Manage the cards you saved at checkout
-        </Tile>
-        <Tile href="/account/returns" title="Returns">
-          Send books back and follow your refunds
-        </Tile>
+      {/* All five boxes side by side on a wide window; three, then two, per row as it narrows;
+          one column on a phone. */}
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <AccountPanel id="info" title="Account information">
+          <AccountDetails
+            username={user.displayUsername || user.username || null}
+            email={user.email}
+            memberSince={formatDate(user.createdAt, timeZone)}
+            hasPassword={signInMethods.some((method) => method.providerId === "credential")}
+            hasGoogle={signInMethods.some((method) => method.providerId === "google")}
+            googleEnabled={googleSignInEnabled}
+          />
+        </AccountPanel>
+
+        <AccountPanel
+          id="orders"
+          title="Orders"
+          count={orders.length}
+          actions={
+            orders.length > PREVIEW && (
+              <SeeAll count={orders.length} title="Your orders">
+                <OrderRows orders={orders} timeZone={timeZone} compact />
+              </SeeAll>
+            )
+          }
+        >
+          {orders.length === 0 ? (
+            <p className="text-[0.9375rem] text-muted">
+              Nothing ordered yet.{" "}
+              <Link href="/c/bestsellers" className="link">
+                Browse the bestsellers
+              </Link>
+            </p>
+          ) : (
+            <OrderRows orders={orders.slice(0, PREVIEW)} timeZone={timeZone} compact />
+          )}
+        </AccountPanel>
+
+        <AccountPanel
+          id="returns"
+          title="Returns"
+          count={returns.length}
+          actions={
+            returns.length > PREVIEW && (
+              <SeeAll count={returns.length} title="Your returns">
+                {returnRows(returns)}
+              </SeeAll>
+            )
+          }
+        >
+          {returns.length === 0 ? (
+            <p className="text-[0.9375rem] text-muted">Nothing returned. To send books back, open a delivered order and press Return books.</p>
+          ) : (
+            returnRows(returns.slice(0, PREVIEW))
+          )}
+        </AccountPanel>
+
+        <AddressBook
+          max={MAX_ADDRESSES}
+          defaultCountry={country}
+          addresses={savedAddresses.map((address) => ({
+            id: address.id,
+            label: address.label ?? "",
+            isDefault: address.isDefault,
+            lines: addressLines(address),
+            country: address.country,
+            fullName: address.fullName,
+            line1: address.line1,
+            line2: address.line2 ?? "",
+            city: address.city,
+            region: address.region ?? "",
+            postalCode: address.postalCode ?? "",
+            phone: address.phone ?? "",
+          }))}
+        />
+
+        {/* The cards come from Stripe, which can take a moment: the rest of the page doesn't wait. */}
+        <Suspense
+          fallback={
+            <AccountPanel id="cards" title="Saved cards">
+              <div className="skeleton h-16" />
+            </AccountPanel>
+          }
+        >
+          <Cards userId={user.id} publishableKey={publishableKey.startsWith("pk_test_") ? publishableKey : null} justSaved={card === "saved"} />
+        </Suspense>
       </div>
-
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold">Recent orders</h2>
-        {recent.length === 0 ? (
-          <p className="mt-3 text-zinc-500">
-            No orders yet.{" "}
-            <Link href="/" className="underline">
-              Browse books
-            </Link>
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-zinc-200 dark:divide-zinc-800">
-            {recent.map((order) => (
-              <li key={order.id}>
-                <Link href={`/orders/${order.id}`} className="flex items-center justify-between gap-4 py-3 hover:opacity-80">
-                  <span>
-                    Order <span className="font-mono">{order.id.slice(0, 8).toUpperCase()}</span>
-                    <span className="text-sm text-zinc-500">
-                      {order.paidAt && <> · {formatDateTime(order.paidAt)}</>}
-                      {order.totalCents !== null && <> · {formatPrice(order.totalCents)}</>}
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-zinc-100 px-3 py-1 text-sm dark:bg-zinc-800">
-                    {progressFor(order.latestEvent).label}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="mt-10">
-        <h2 className="text-lg font-semibold">Signing in</h2>
-        <ul className="mt-3 space-y-2 text-sm">
-          <li>Email and password: {hasPassword ? "✓ set up" : "not set up"}</li>
-          <li>Google: {hasGoogle ? "✓ connected" : "not connected"}</li>
-        </ul>
-        {googleSignInEnabled && !hasGoogle && (
-          <div className="mt-4">
-            <ConnectGoogleButton />
-          </div>
-        )}
-        {hasPassword ? (
-          <>
-            <h3 className="mt-8 font-semibold">Change password</h3>
-            <ChangePasswordForm />
-          </>
-        ) : (
-          <p className="mt-4 text-sm text-zinc-500">You sign in with Google, so there&apos;s no password to manage here.</p>
-        )}
-      </section>
     </>
   );
 }
 
-function Tile({ href, title, children }: { href: string; title: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className="rounded-xl border border-zinc-200 p-5 transition hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600">
-      <p className="font-semibold">{title}</p>
-      <p className="mt-1 text-sm text-zinc-500">{children}</p>
-    </Link>
-  );
+async function Cards({ userId, publishableKey, justSaved }: { userId: string; publishableKey: string | null; justSaved: boolean }) {
+  let cards: Awaited<ReturnType<typeof listSavedCards>> = [];
+  let unavailable = false;
+  try {
+    cards = await listSavedCards(userId);
+  } catch (error) {
+    console.error("Could not list the saved cards:", error);
+    unavailable = true;
+  }
+  if (unavailable) {
+    return (
+      <AccountPanel id="cards" title="Saved cards">
+        <p className="text-[0.9375rem] text-warn">Your saved cards can&apos;t be shown right now. Try again in a minute.</p>
+      </AccountPanel>
+    );
+  }
+  return <SavedCards cards={cards} publishableKey={publishableKey} justSaved={justSaved} />;
 }
 
 // "Connect Google" comes back here with ?error=… when it didn't work.
@@ -153,7 +220,7 @@ function linkErrorMessage(code: string): string {
     case "email_doesn't_match":
       return "That Google account uses a different email than this account, so it wasn't connected.";
     case "account_already_linked_to_different_user":
-      return "That Google account is already connected to a different Bookshop account.";
+      return `That Google account is already connected to a different ${SITE_NAME} account.`;
     case "access_denied":
       return "Connecting Google was cancelled.";
     default:

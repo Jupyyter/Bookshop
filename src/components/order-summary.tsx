@@ -14,32 +14,39 @@ type Props = {
 export function OrderSummary({ order }: Props) {
   return (
     <>
-      <ul className="mt-4 divide-y divide-zinc-200 dark:divide-zinc-800">
+      <ul className="divide-y divide-line border-y border-line">
         {order.items.map((item) => (
           <li key={item.bookId} className="flex justify-between gap-4 py-3">
             <span>
-              <Link href={`/books/${item.bookId}`} className="hover:underline">
-                {item.title}
-              </Link>{" "}
-              <span className="text-zinc-500">× {item.quantity}</span>
+              {/* Books bought before the catalogue changed keep their title but have no page any more. */}
+              {/^\d+$/.test(item.bookId) ? (
+                <Link href={`/books/${item.bookId}`} className="font-semibold hover:underline">
+                  {item.title}
+                </Link>
+              ) : (
+                <span className="font-semibold">{item.title}</span>
+              )}
+              <span className="block text-sm text-muted">
+                {item.quantity} × {formatPrice(item.unitPriceCents)}
+              </span>
             </span>
-            <span>{formatPrice(item.unitPriceCents * item.quantity)}</span>
+            <span className="font-semibold tabular-nums">{formatPrice(item.unitPriceCents * item.quantity)}</span>
           </li>
         ))}
       </ul>
 
-      <dl className="mt-4 space-y-1 border-t border-zinc-200 pt-4 dark:border-zinc-800">
-        <div className="flex justify-between text-zinc-500">
-          <dt>Subtotal</dt>
-          <dd>{formatPrice(order.subtotalCents)}</dd>
+      <dl className="mt-4 ml-auto max-w-xs space-y-1.5 text-[0.9375rem]">
+        <div className="flex justify-between text-ink-soft">
+          <dt>Books</dt>
+          <dd className="tabular-nums">{formatPrice(order.subtotalCents)}</dd>
         </div>
-        <div className="flex justify-between text-zinc-500">
-          <dt>Shipping</dt>
-          <dd>{order.shippingCents !== null ? formatPrice(order.shippingCents) : "—"}</dd>
+        <div className="flex justify-between text-ink-soft">
+          <dt>Delivery</dt>
+          <dd className="tabular-nums">{order.shippingCents === null ? "—" : order.shippingCents === 0 ? "Free" : formatPrice(order.shippingCents)}</dd>
         </div>
-        <div className="flex justify-between text-lg font-semibold">
+        <div className="flex justify-between border-t border-line pt-2 text-lg font-bold">
           <dt>Total paid</dt>
-          <dd>{order.totalCents !== null ? formatPrice(order.totalCents) : "—"}</dd>
+          <dd className="tabular-nums">{order.totalCents !== null ? formatPrice(order.totalCents) : "—"}</dd>
         </div>
       </dl>
     </>

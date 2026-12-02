@@ -50,6 +50,34 @@
       "when": 1794630632290,
       "tag": "0006_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795796962546,
+      "tag": "0007_catalogue_checkout_usernames",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795796967412,
+      "tag": "0008_orders_exist_once_paid",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796176455300,
+      "tag": "0009_global_shop",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796187239909,
+      "tag": "0010_delivered_email",
+      "breakpoints": true
     }
   ]
 }

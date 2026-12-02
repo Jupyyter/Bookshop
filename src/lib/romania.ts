@@ -6,7 +6,7 @@ export type Place = { name: string; lat: number; lng: number };
 type City = Place & { county: string; countyName: string; aliases?: string[] };
 
 const CITIES: City[] = [
-  { name: "Bucharest", county: "B", countyName: "București", lat: 44.4268, lng: 26.1025, aliases: ["Bucuresti", "București"] },
+  { name: "Bucharest", county: "B", countyName: "Bucharest", lat: 44.4268, lng: 26.1025, aliases: ["Bucuresti", "București"] },
   { name: "Alba Iulia", county: "AB", countyName: "Alba", lat: 46.0667, lng: 23.5833 },
   { name: "Arad", county: "AR", countyName: "Arad", lat: 46.1866, lng: 21.3123 },
   { name: "Pitești", county: "AG", countyName: "Argeș", lat: 44.8565, lng: 24.8692 },
@@ -54,7 +54,7 @@ export const BUCHAREST: Place = CITIES[0];
 
 // Every county (județ), for the county dropdown in the address form. Bucharest first, then A to Z.
 export const COUNTIES: { code: string; name: string }[] = [
-  { code: "B", name: "București" },
+  { code: "B", name: "Bucharest" },
   ...CITIES.slice(1)
     .map((c) => ({ code: c.county, name: c.countyName }))
     .sort((a, b) => a.name.localeCompare(b.name, "ro")),
@@ -73,7 +73,7 @@ function normalize(text: string) {
     .replace(/[^a-z]/g, "");
 }
 
-// Finds the buyer's town: first by name ("Bucuresti Sector 3" counts as Bucharest),
+// Finds the buyer's town: first by name (a Bucharest address with its sector number still counts as Bucharest),
 // then by county ("CJ" or "Cluj"), and as a last resort uses Bucharest.
 export function findPlace(city?: string | null, county?: string | null): Place {
   const cityKey = city ? normalize(city) : "";
@@ -94,7 +94,8 @@ export function findPlace(city?: string | null, county?: string | null): Place {
 export function countyCode(value?: string | null): string | null {
   if (!value) return null;
   const key = normalize(value);
-  return CITIES.find((c) => normalize(c.county) === key || normalize(c.countyName) === key)?.county ?? null;
+  // Aliases too, so an address saved with the local spelling of Bucharest still finds its county.
+  return CITIES.find((c) => normalize(c.county) === key || normalize(c.countyName) === key || (c.aliases ?? []).map(normalize).includes(key))?.county ?? null;
 }
 
 // Straight-line distance in kilometres between two points on Earth (the haversine formula).

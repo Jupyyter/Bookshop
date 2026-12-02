@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { GoogleButton, Notice, SignInForm } from "@/components/auth-forms";
 import { googleSignInEnabled } from "@/lib/auth";
 import { getCurrentUser, safeNextPath } from "@/lib/session";
+import { AccountBenefits } from "@/components/account-benefits";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -11,11 +12,17 @@ type SearchParams = PageProps<"/sign-in">["searchParams"];
 
 export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
   return (
-    <main className="mx-auto w-full max-w-sm px-6 py-12 font-sans">
-      <h1 className="text-3xl font-bold tracking-tight">Sign in</h1>
-      <Suspense fallback={null}>
-        <SignInContent searchParams={searchParams} />
-      </Suspense>
+    <main className="wrap page">
+      <div className="grid gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:items-start">
+        <div>
+          <h1 className="page-title">Sign in</h1>
+          <p className="lead">With your email address or your username.</p>
+          <Suspense fallback={null}>
+            <SignInContent searchParams={searchParams} />
+          </Suspense>
+        </div>
+        <AccountBenefits />
+      </div>
     </main>
   );
 }
@@ -54,6 +61,6 @@ function errorMessage(code: string): string {
     case "access_denied":
       return "Google sign-in was cancelled.";
     default:
-      return "Signing in with Google didn't work. Try again, or sign in with your email.";
+      return "Signing in with Google didn't work. Try again, or sign in with your email or username.";
   }
 }

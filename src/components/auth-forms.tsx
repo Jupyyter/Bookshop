@@ -10,7 +10,7 @@ import { authClient } from "@/lib/auth-client";
 
 // After an action, React clears the form. Returning what was typed (never passwords) and using it as
 // defaultValue puts it back, so a typo in the password doesn't also wipe the email.
-type FormState = { error?: string; done?: boolean; email?: string; name?: string } | null;
+type FormState = { error?: string; done?: boolean; email?: string; username?: string; login?: string } | null;
 type AuthError = { status: number; code?: string; message?: string };
 
 function describe(error: AuthError): string {
@@ -22,33 +22,20 @@ const text = (form: FormData, name: string) => String(form.get(name) ?? "").trim
 
 // ---------- small building blocks ----------
 
-const inputClass =
-  "mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-300";
-
-function Field(props: {
-  label: string;
-  name: string;
-  type?: string;
-  autoComplete?: string;
-  minLength?: number;
-  defaultValue?: string;
-}) {
-  const { label, type = "text", ...input } = props;
+function Field(props: { label: string; name: string; type?: string; autoComplete?: string; minLength?: number; maxLength?: number; pattern?: string; title?: string; defaultValue?: string; hint?: string }) {
+  const { label, hint, type = "text", maxLength, ...input } = props;
   return (
     <label className="block">
-      <span className="text-sm font-medium">{label}</span>
-      <input {...input} type={type} required maxLength={type === "password" ? 128 : 254} className={inputClass} />
+      <span className="label">{label}</span>
+      <input {...input} type={type} required maxLength={maxLength ?? (type === "password" ? 128 : 254)} className="field" />
+      {hint && <span className="hint block">{hint}</span>}
     </label>
   );
 }
 
 function Submit({ pending, label, pendingLabel }: { pending: boolean; label: string; pendingLabel: string }) {
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="w-full rounded-lg bg-zinc-900 px-6 py-3 font-medium text-white transition hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
-    >
+    <button type="submit" disabled={pending} className="btn btn-primary btn-block">
       {pending ? pendingLabel : label}
     </button>
   );
@@ -57,14 +44,14 @@ function Submit({ pending, label, pendingLabel }: { pending: boolean; label: str
 function ErrorMessage({ state }: { state: FormState }) {
   if (!state?.error) return null;
   return (
-    <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+    <p role="alert" className="notice notice-error font-medium">
       {state.error}
     </p>
   );
 }
 
 export function Notice({ children }: { children: React.ReactNode }) {
-  return <p className="rounded-lg bg-zinc-100 px-4 py-3 text-sm dark:bg-zinc-900">{children}</p>;
+  return <p className="notice">{children}</p>;
 }
 
 // ---------- sign in ----------
@@ -72,18 +59,18 @@ export function Notice({ children }: { children: React.ReactNode }) {
 export function SignInForm({ next }: { next: string }) {
   const router = useRouter();
   const [state, action, pending] = useActionState<FormState, FormData>(async (_previous, form) => {
-    const email = text(form, "email");
-    const { error } = await authClient.signIn.email({
-      email,
-      password: String(form.get("password")),
-      callbackURL: next, // where the "confirm your email" link leads, if one gets sent now
-    });
+    const login = text(form, "login");
+    const password = String(form.get("password"));
+    // An "@" means an email address; anything else is a username.
+    const { error } = login.includes("@")
+      ? await authClient.signIn.email({ email: login, password, callbackURL: next }) // callbackURL: where the "confirm your email" link leads, if one gets sent now
+      : await authClient.signIn.username({ username: login, password, callbackURL: next });
     if (error) {
-      if (error.status === 403) {
-        return { email, error: `Confirm your email first. We just sent a new link to ${email}.` };
+      if (error.status === 403) return { login, error: "Confirm your email address first. We've just sent you a new link." };
+      if (error.status === 401 || error.code === "INVALID_USERNAME_OR_PASSWORD" || error.code === "INVALID_USERNAME") {
+        return { login, error: "That email or username and password don't match an account." };
       }
-      if (error.status === 401) return { email, error: "Wrong email or password." };
-      return { email, error: describe(error) };
+      return { login, error: describe(error) };
     }
     router.push(next);
     router.refresh(); // re-render server parts (like the header) now that you're signed in
@@ -91,16 +78,16 @@ export function SignInForm({ next }: { next: string }) {
   }, null);
 
   return (
-    <form action={action} className="mt-8 space-y-4">
-      <Field label="Email" name="email" type="email" autoComplete="email" defaultValue={state?.email} />
+    <form action={action} className="mt-6 space-y-4">
+      <Field label="Email or username" name="login" autoComplete="username" defaultValue={state?.login} />
       <Field label="Password" name="password" type="password" autoComplete="current-password" />
       <ErrorMessage state={state} />
       <Submit pending={pending} label="Sign in" pendingLabel="Signing in…" />
-      <p className="flex justify-between text-sm">
-        <Link href="/forgot-password" className="underline">
+      <p className="flex flex-wrap justify-between gap-x-6 gap-y-2 text-[0.9375rem]">
+        <Link href="/forgot-password" className="link">
           Forgot your password?
         </Link>
-        <Link href={`/sign-up${next !== "/account" ? `?next=${encodeURIComponent(next)}` : ""}`} className="underline">
+        <Link href={`/sign-up${next !== "/account" ? `?next=${encodeURIComponent(next)}` : ""}`} className="link">
           Create an account
         </Link>
       </p>
@@ -113,43 +100,60 @@ export function SignInForm({ next }: { next: string }) {
 export function SignUpForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(async (_previous, form) => {
     const email = text(form, "email");
-    const name = text(form, "name");
+    const username = text(form, "username");
+    const password = String(form.get("password"));
+    if (password !== String(form.get("confirm"))) return { username, email, error: "The two passwords don't match. Type them again." };
+
     const { error } = await authClient.signUp.email({
-      name,
+      username,
+      name: username, // the name the shop greets you with; there is no separate "full name" to fill in
       email,
-      password: String(form.get("password")),
+      password,
       callbackURL: next, // the confirmation link signs you in and lands here
     });
-    if (error) return { name, email, error: describe(error) };
+    if (error) {
+      const message =
+        error.code === "USERNAME_IS_ALREADY_TAKEN"
+          ? "That username is taken. Try another one."
+          : error.code === "INVALID_USERNAME" || error.code === "USERNAME_TOO_SHORT" || error.code === "USERNAME_TOO_LONG"
+            ? "Usernames are 3 to 30 characters: letters, numbers, spaces, dots, hyphens and underscores."
+            : describe(error);
+      return { username, email, error: message };
+    }
     return { done: true, email };
   }, null);
 
   if (state?.done) {
     return (
-      <div className="mt-8 space-y-3">
-        <h2 className="text-xl font-semibold">Check your email</h2>
-        <p className="text-zinc-600 dark:text-zinc-400">
-          We sent a link to <strong>{state.email}</strong>. Click it to confirm your address and finish creating your
-          account. It works for 24 hours.
+      <div className="panel mt-6 space-y-3">
+        <h2 className="section-title">Check your email</h2>
+        <p className="text-ink-soft">
+          We sent a link to <strong className="text-ink">{state.email}</strong>. Open it to confirm your address and finish creating your account. The link works for 24 hours.
         </p>
-        <p className="text-sm text-zinc-500">
-          Nothing arrived? Look in your spam folder. If this email already has an account, we sent you a note about
-          that instead.
-        </p>
+        <p className="text-[0.9375rem] text-muted">Nothing arrived? Look in your spam folder. If this email already has an account, we sent you a note about that instead.</p>
       </div>
     );
   }
 
   return (
-    <form action={action} className="mt-8 space-y-4">
-      <Field label="Your name" name="name" autoComplete="name" defaultValue={state?.name} />
+    <form action={action} className="mt-6 space-y-4">
+      <Field
+        label="Username"
+        name="username"
+        autoComplete="username"
+        minLength={3}
+        maxLength={30}
+        defaultValue={state?.username}
+        hint="3 to 30 characters: letters, numbers, spaces, dots, hyphens or underscores. You can sign in with it instead of your email."
+      />
       <Field label="Email" name="email" type="email" autoComplete="email" defaultValue={state?.email} />
-      <Field label="Password (at least 8 characters)" name="password" type="password" autoComplete="new-password" minLength={8} />
+      <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={8} hint="At least 8 characters." />
+      <Field label="Password again" name="confirm" type="password" autoComplete="new-password" minLength={8} />
       <ErrorMessage state={state} />
       <Submit pending={pending} label="Create account" pendingLabel="Creating your account…" />
-      <p className="text-sm">
+      <p className="text-[0.9375rem]">
         Already have an account?{" "}
-        <Link href="/sign-in" className="underline">
+        <Link href={`/sign-in${next !== "/account" ? `?next=${encodeURIComponent(next)}` : ""}`} className="link">
           Sign in
         </Link>
       </p>
@@ -169,15 +173,14 @@ export function ForgotPasswordForm() {
 
   if (state?.done) {
     return (
-      <p className="mt-8 text-zinc-600 dark:text-zinc-400">
-        If there&apos;s an account for <strong>{state.email}</strong>, a link to choose a new password is on its way. It
-        works for 1 hour.
+      <p className="notice notice-ok mt-6">
+        If there&apos;s an account for <strong>{state.email}</strong>, a link to choose a new password is on its way. It works for 1 hour.
       </p>
     );
   }
 
   return (
-    <form action={action} className="mt-8 space-y-4">
+    <form action={action} className="mt-6 space-y-4">
       <Field label="Email" name="email" type="email" autoComplete="email" defaultValue={state?.email} />
       <ErrorMessage state={state} />
       <Submit pending={pending} label="Send me a link" pendingLabel="Sending…" />
@@ -202,9 +205,9 @@ export function ResetPasswordForm({ token }: { token: string }) {
   }, null);
 
   return (
-    <form action={action} className="mt-8 space-y-4">
-      <Field label="New password (at least 8 characters)" name="password" type="password" autoComplete="new-password" minLength={8} />
-      <Field label="Type it again" name="confirm" type="password" autoComplete="new-password" minLength={8} />
+    <form action={action} className="mt-6 space-y-4">
+      <Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} hint="At least 8 characters." />
+      <Field label="New password again" name="confirm" type="password" autoComplete="new-password" minLength={8} />
       <ErrorMessage state={state} />
       <Submit pending={pending} label="Save new password" pendingLabel="Saving…" />
     </form>
@@ -212,38 +215,6 @@ export function ResetPasswordForm({ token }: { token: string }) {
 }
 
 // ---------- signed-in extras ----------
-
-export function ChangePasswordForm() {
-  const [state, action, pending] = useActionState<FormState, FormData>(async (_previous, form) => {
-    const newPassword = String(form.get("password"));
-    if (newPassword !== String(form.get("confirm"))) return { error: "The two new passwords don't match." };
-    const { error } = await authClient.changePassword({
-      currentPassword: String(form.get("current")),
-      newPassword,
-      revokeOtherSessions: true, // sign out every other device, in case someone else knew the old password
-    });
-    if (error) {
-      if (error.code === "INVALID_PASSWORD") return { error: "Your current password is wrong." };
-      return { error: describe(error) };
-    }
-    return { done: true };
-  }, null);
-
-  return (
-    <form action={action} className="mt-4 max-w-sm space-y-4">
-      <Field label="Current password" name="current" type="password" autoComplete="current-password" />
-      <Field label="New password (at least 8 characters)" name="password" type="password" autoComplete="new-password" minLength={8} />
-      <Field label="Type the new one again" name="confirm" type="password" autoComplete="new-password" minLength={8} />
-      <ErrorMessage state={state} />
-      {state?.done && (
-        <p role="status" className="text-sm text-green-700 dark:text-green-400">
-          Password changed. Any other devices were signed out.
-        </p>
-      )}
-      <Submit pending={pending} label="Change password" pendingLabel="Saving…" />
-    </form>
-  );
-}
 
 export function SignOutButton() {
   const router = useRouter();
@@ -256,7 +227,7 @@ export function SignOutButton() {
 
   return (
     <form action={action}>
-      <button type="submit" disabled={pending} className="rounded-lg border border-zinc-300 px-4 py-2 font-medium hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900">
+      <button type="submit" disabled={pending} className="btn btn-secondary">
         {pending ? "Signing out…" : "Sign out"}
       </button>
     </form>
@@ -266,19 +237,18 @@ export function SignOutButton() {
 // ---------- Google ----------
 
 function GoogleLogo() {
-  // Google's "G", drawn with their four brand colours.
+  // Google's "G" mark, using the SVG markup Google publishes in its sign-in branding guidelines
+  // (https://developers.google.com/identity/branding-guidelines). To be certain it is pixel-exact,
+  // replace it with the file from Google's downloadable kit.
   return (
-    <svg viewBox="0 0 48 48" className="h-5 w-5" aria-hidden="true">
-      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z" />
-      <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.8c4.3-4 6.9-9.9 6.9-17.2z" />
-      <path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.6 10.8l7.9-6.2z" />
-      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.8c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z" />
+    <svg viewBox="0 0 48 48" className="size-5" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
     </svg>
   );
 }
-
-const googleButtonClass =
-  "flex w-full items-center justify-center gap-3 rounded-lg border border-zinc-300 bg-white px-6 py-3 font-medium text-zinc-900 transition hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800";
 
 // Sends the browser to Google. Google sends it back to /api/auth/callback/google, where Better Auth
 // signs you in (creating the account the first time) and then forwards you to `next`.
@@ -294,16 +264,16 @@ export function GoogleButton({ next }: { next: string }) {
   }, null);
 
   return (
-    <form action={action} className="mt-8">
-      <button type="submit" disabled={pending} className={googleButtonClass}>
+    <form action={action} className="mt-6">
+      <button type="submit" disabled={pending} className="btn btn-secondary btn-block gap-3">
         <GoogleLogo />
         {pending ? "Opening Google…" : "Continue with Google"}
       </button>
       <ErrorMessage state={state} />
-      <div className="mt-6 flex items-center gap-3 text-sm text-zinc-500">
-        <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
-        or use your email
-        <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />
+      <div className="mt-6 flex items-center gap-3 text-sm text-muted">
+        <span className="h-px flex-1 bg-line" />
+        or
+        <span className="h-px flex-1 bg-line" />
       </div>
     </form>
   );
@@ -323,7 +293,7 @@ export function ConnectGoogleButton() {
 
   return (
     <form action={action}>
-      <button type="submit" disabled={pending} className="flex items-center gap-2 rounded-lg border border-zinc-300 px-4 py-2 font-medium hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900">
+      <button type="submit" disabled={pending} className="btn btn-secondary gap-3">
         <GoogleLogo />
         {pending ? "Opening Google…" : "Connect Google"}
       </button>

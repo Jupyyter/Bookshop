@@ -1,24 +1,29 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { addItem, MAX_QUANTITY, setItemQuantity } from "@/lib/cart";
-import { getBookDetails, isBookId } from "@/lib/openlibrary";
+import { getBookCards, isBookId } from "@/lib/books";
+import { addItem, quantityLimit, setItemQuantity } from "@/lib/cart";
 
 // Server Actions are public endpoints: anyone can call them with any input, so check everything.
 
 export async function addToCart(bookId: string): Promise<{ ok: boolean; message: string }> {
-  if (!isBookId(bookId)) return { ok: false, message: "That is not a valid book." };
+  if (!isBookId(bookId)) return { ok: false, message: "That is not a book we know." };
 
-  const result = await getBookDetails(bookId); // cached, so this is cheap
-  if (result.status !== "found") return { ok: false, message: "This book is not available." };
+  const book = (await getBookCards([bookId])).get(bookId);
+  if (!book) return { ok: false, message: "This book is no longer in the shop." };
+  const limit = quantityLimit(book);
+  if (limit === 0) return { ok: false, message: "This book is out of stock." };
 
-  const outcome = await addItem(bookId);
-  refresh(); // re-render the page so the header count and cart show the new data
+  const outcome = await addItem(bookId, limit);
+  refresh(); // re-render the page so the header count and the cart show the new data
 
   if (outcome === "max-quantity") {
-    return { ok: false, message: `You can buy at most ${MAX_QUANTITY} copies.` };
+    return {
+      ok: false,
+      message: book.availability === "in_stock" && book.stock <= limit ? `Only ${limit} left, and they are already in your cart.` : `You can buy at most ${limit} copies of one book.`,
+    };
   }
-  if (outcome === "cart-full") return { ok: false, message: "Your cart is full." };
+  if (outcome === "cart-full") return { ok: false, message: "Your cart is full. Remove a book to add another." };
   return { ok: true, message: "Added to your cart." };
 }
 
@@ -27,8 +32,10 @@ export async function addToCart(bookId: string): Promise<{ ok: boolean; message:
 export async function updateQuantity(formData: FormData) {
   const bookId = formData.get("bookId");
   const quantity = Number(formData.get("quantity"));
-  if (typeof bookId !== "string" || !isBookId(bookId) || !Number.isInteger(quantity)) return;
+  if (!isBookId(bookId) || !Number.isInteger(quantity)) return;
 
-  await setItemQuantity(bookId, quantity);
+  const book = (await getBookCards([bookId])).get(bookId);
+  // A book that sold out in the meantime can still be removed (quantity 0), just not increased.
+  await setItemQuantity(bookId, book ? quantity : 0, book ? Math.max(1, quantityLimit(book)) : 1);
   refresh();
 }

@@ -8,12 +8,12 @@ import { addresses, MAX_ADDRESSES } from "@/db/schema";
 import { type AddressErrors, parseAddressForm, UUID } from "@/lib/addresses";
 import { getCurrentUser } from "@/lib/session";
 
-export type AddressFormState = { errors?: AddressErrors; values?: Record<string, string>; error?: string } | null;
+export type AddressFormState = { errors?: AddressErrors; values?: Record<string, string>; error?: string; saved?: boolean } | null;
 
 // Adds a new address, or changes an existing one when the form includes its id.
 export async function saveAddress(_previous: AddressFormState, form: FormData): Promise<AddressFormState> {
   const user = await getCurrentUser();
-  if (!user) redirect("/sign-in?next=/account/addresses");
+  if (!user) redirect("/sign-in?next=/account");
 
   const parsed = parseAddressForm(form);
   if ("errors" in parsed) return parsed;
@@ -51,12 +51,13 @@ export async function saveAddress(_previous: AddressFormState, form: FormData): 
 
   if (result === "full") return { error: `You can save up to ${MAX_ADDRESSES} addresses. Delete one first.` };
   if (result === "not-found") return { error: "This address doesn't exist anymore." };
-  redirect("/account/addresses");
+  refresh(); // the account page shows the new list; the pop-up closes itself
+  return { saved: true };
 }
 
 export async function deleteAddress(form: FormData): Promise<void> {
   const user = await getCurrentUser();
-  if (!user) redirect("/sign-in?next=/account/addresses");
+  if (!user) redirect("/sign-in?next=/account");
   const id = String(form.get("id") ?? "");
   if (!UUID.test(id)) return;
 
@@ -81,7 +82,7 @@ export async function deleteAddress(form: FormData): Promise<void> {
 
 export async function setDefaultAddress(form: FormData): Promise<void> {
   const user = await getCurrentUser();
-  if (!user) redirect("/sign-in?next=/account/addresses");
+  if (!user) redirect("/sign-in?next=/account");
   const id = String(form.get("id") ?? "");
   if (!UUID.test(id)) return;
   await db.transaction((tx) => makeDefault(tx, user.id, id));

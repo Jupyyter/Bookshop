@@ -1,26 +1,367 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ------------------------------------------------------------------------------------------------
+   The shop's one theme. Every page is built from the values and the few classes in this file:
+   colours and fonts first (they also become Tailwind utilities such as bg-brand or text-muted),
+   then the reusable pieces (buttons, form fields, panels, the book shelf).
+   Change a value here and the whole site follows.
+   ------------------------------------------------------------------------------------------------ */
+
+@theme {
+  /* Figtree for everything you click or read in passing; Literata, a typeface drawn for reading
+     books, for headings and book titles. Both come from npm packages, so nothing loads from Google. */
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: "Literata Variable", Georgia, "Times New Roman", serif;
+
+  --color-ink: #13242c; /* text */
+  --color-ink-soft: #40535b; /* secondary text */
+  --color-muted: #5f7078; /* small print; still readable on white */
+  --color-paper: #ffffff;
+  --color-mist: #f1f5f6; /* page bands and quiet backgrounds */
+  --color-line: #d7e0e3; /* borders */
+  --color-brand: #0b5d66; /* petrol: links, primary buttons, the navigation bar */
+  --color-brand-dark: #07454c;
+  --color-brand-tint: #e2f0f1;
+  --color-marker: #ffe14d; /* highlighter yellow: prices to notice and buttons that spend money */
+  --color-marker-dark: #f2cf1f;
+  --color-sale: #c5311f; /* reduced prices and errors */
+  --color-sale-tint: #fdecea;
+  --color-ok: #1a7242; /* in stock, success */
+  --color-ok-tint: #e6f4ec;
+  --color-warn: #8a5300; /* "ships later" */
+  --color-warn-tint: #fdf3dc;
+
+  --shadow-lift: 0 1px 2px rgb(19 36 44 / 0.08), 0 8px 24px -12px rgb(19 36 44 / 0.25);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+@layer base {
+  html {
+    color-scheme: light; /* one theme: the shop looks the same whatever the device's dark mode says */
+    scrollbar-gutter: stable; /* the page doesn't jump sideways when a pop-up hides the scroll bar */
+  }
+  /* While a pop-up is open, only the pop-up scrolls: the page behind it stays where it is. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  /* Anything reachable with the Tab key shows clearly where the keyboard is. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  ::selection {
+    background: var(--color-marker);
+    color: var(--color-ink);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  /* ---------- layout ---------- */
+
+  /* The width every page keeps to. */
+  .wrap {
+    @apply mx-auto w-full max-w-[1360px] px-4 sm:px-6;
+  }
+
+  /* The band at the top of every page with the logo, search and account. Its bottom 2.75rem is the
+     green bar of departments, painted on the band itself so the green runs the full width of the
+     window while the departments stay inside the page's column. */
+  .masthead {
+    background: linear-gradient(to top, var(--color-brand) 2.75rem, var(--color-paper) 2.75rem);
+  }
+  .page {
+    @apply py-8 sm:py-10;
+  }
+
+  .page-title {
+    @apply font-serif text-3xl font-semibold tracking-tight sm:text-4xl;
+  }
+  .section-title {
+    @apply font-serif text-xl font-semibold sm:text-2xl;
+  }
+  .lead {
+    @apply mt-2 max-w-[65ch] text-ink-soft;
+  }
+
+  /* ---------- links and buttons ---------- */
+
+  .link {
+    @apply text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand;
+  }
+
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md px-5 text-[0.9375rem] leading-tight font-semibold whitespace-nowrap transition-colors select-none disabled:cursor-not-allowed disabled:opacity-55;
+  }
+  .btn-sm {
+    @apply min-h-9 px-3 text-sm;
+  }
+  .btn-block {
+    @apply w-full;
+  }
+  /* Petrol: the main action of a page that doesn't cost money (save, sign in, search). */
+  .btn-primary {
+    @apply bg-brand text-white hover:bg-brand-dark;
+  }
+  /* Yellow: the buttons that put a book in the cart or pay. Used for nothing else. */
+  .btn-buy {
+    @apply bg-marker text-ink hover:bg-marker-dark;
+  }
+  /* The small "Add to cart" under a book in a list: quiet until you point at it, so a page of
+     twenty-four books isn't twenty-four yellow bars. */
+  .btn-add {
+    @apply border border-ink/25 bg-paper text-ink hover:border-marker-dark hover:bg-marker;
+  }
+  .btn-secondary {
+    @apply border border-ink/25 bg-paper text-ink hover:border-ink;
+  }
+  .btn-danger {
+    @apply border border-sale/40 bg-paper text-sale hover:border-sale hover:bg-sale-tint;
+  }
+  /* Looks like a link, behaves like a button (inside forms). */
+  .btn-text {
+    @apply cursor-pointer text-sm text-ink-soft underline decoration-ink/30 underline-offset-2 hover:text-ink hover:decoration-ink disabled:opacity-55;
+  }
+
+  /* ---------- forms ---------- */
+
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-ink;
+  }
+  .field {
+    @apply block min-h-11 w-full rounded-md border border-ink/25 bg-paper px-3 text-base text-ink placeholder:text-muted focus:border-brand focus:outline-2 focus:outline-offset-0 focus:outline-brand/30 aria-invalid:border-sale;
+  }
+  textarea.field {
+    @apply py-2.5;
+  }
+  .hint {
+    @apply mt-1.5 text-sm text-muted;
+  }
+  .field-error {
+    @apply mt-1.5 text-sm font-medium text-sale;
+  }
+
+  /* A choice shown as a whole clickable row (an address, a delivery method). */
+  .choice {
+    @apply flex cursor-pointer gap-3 rounded-md border border-line bg-paper p-4 transition-colors hover:border-ink/40 has-checked:border-brand has-checked:bg-brand-tint/50;
+  }
+  .choice input {
+    @apply mt-1 size-4 shrink-0 accent-brand;
+  }
+
+  /* ---------- boxes ---------- */
+
+  .panel {
+    @apply rounded-lg border border-line bg-paper p-5 sm:p-6;
+  }
+  /* The box a link pointed at (/help#returns), outlined so it's easy to find. */
+  .panel-quiet {
+    @apply rounded-lg bg-mist p-5 sm:p-6;
+  }
+
+  .notice {
+    @apply rounded-md border border-line bg-mist px-4 py-3 text-[0.9375rem] text-ink;
+  }
+  .notice-ok {
+    @apply border-ok/30 bg-ok-tint;
+  }
+  .notice-error {
+    @apply border-sale/30 bg-sale-tint;
+  }
+  .notice-warn {
+    @apply border-warn/30 bg-warn-tint;
+  }
+
+  /* Small labels: availability, order progress. */
+  .tag {
+    @apply inline-flex items-center gap-1.5 rounded-full bg-mist px-2.5 py-0.5 text-sm font-medium text-ink-soft;
+  }
+  .tag-ok {
+    @apply bg-ok-tint text-ok;
+  }
+  .tag-warn {
+    @apply bg-warn-tint text-warn;
+  }
+  .tag-sale {
+    @apply bg-sale-tint text-sale;
+  }
+
+  /* Filters. An option in the filters pop-up is a small toggle; a chosen filter ("Author/…") is a
+     square-cornered tag with an × that removes it, in the pop-up and above the books alike. */
+  .chip {
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 text-sm text-ink hover:border-brand;
+  }
+  .chip[aria-pressed="true"] {
+    @apply border-brand bg-brand text-white hover:bg-brand-dark;
+  }
+  .chip .count {
+    @apply text-xs text-muted tabular-nums;
+  }
+  .chip[aria-pressed="true"] .count {
+    @apply text-white/75;
+  }
+  .filter-tag {
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-brand/35 bg-brand-tint py-1 pr-2 pl-3 text-sm text-ink hover:border-brand;
+  }
+  .filter-tag .facet {
+    @apply text-ink-soft;
+  }
+
+  /* The discount sticker on a cover: a yellow price label, stuck on slightly crooked. */
+  .sticker {
+    @apply inline-block -rotate-3 rounded-sm bg-marker px-1.5 py-0.5 text-sm leading-none font-bold text-ink shadow-sm;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded bg-mist;
+  }
+
+  /* ---------- the shelf ----------
+     The shop's signature: books standing in a row on a shelf board. The row scrolls sideways;
+     the board is painted on the row itself, so it stays put while the books slide along it. */
+
+  .shelf {
+    --cover-w: 8rem;
+    --cover-h: calc(var(--cover-w) * 1.5);
+    --shelf-top: 0.75rem; /* room above the covers for the sticker to poke out */
+    @apply relative flex gap-5 overflow-x-auto pb-4;
+    padding-top: var(--shelf-top);
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+    background-image:
+      linear-gradient(var(--color-ink), var(--color-ink)), linear-gradient(rgb(19 36 44 / 0.1), rgb(19 36 44 / 0));
+    background-repeat: no-repeat;
+    background-size:
+      100% 3px,
+      100% 10px;
+    background-position:
+      0 calc(var(--shelf-top) + var(--cover-h)),
+      0 calc(var(--shelf-top) + var(--cover-h) + 3px);
+  }
+  @media (min-width: 640px) {
+    .shelf {
+      --cover-w: 9.5rem;
+      @apply gap-6;
+    }
+  }
+  .shelf > * {
+    width: var(--cover-w);
+    @apply shrink-0 snap-start;
+  }
+  /* On a shelf every cover has exactly the same height, so they all stand on the board. */
+  .shelf .cover {
+    height: var(--cover-h);
+    aspect-ratio: auto;
+  }
+  .shelf .cover-below {
+    @apply pt-4;
+  }
+
+  /* A place in a ranking (the home page's top ten): a big outlined numeral the cover leans on. */
+  .rank {
+    font-family: var(--font-serif);
+    font-size: 6.25rem;
+    font-weight: 700;
+    line-height: 0.74;
+    letter-spacing: -0.06em;
+    color: var(--color-paper);
+    -webkit-text-stroke: 2px var(--color-brand);
+  }
+  @media (min-width: 640px) {
+    .rank {
+      font-size: 7.5rem;
+    }
+  }
+
+  /* ---------- book covers ---------- */
+
+  .cover {
+    @apply relative block aspect-[2/3] w-full overflow-hidden rounded-[3px] bg-mist;
+    box-shadow:
+      inset 3px 0 0 rgb(255 255 255 / 0.18),
+      0 1px 2px rgb(19 36 44 / 0.2);
+  }
+  .cover img {
+    @apply absolute inset-0 size-full object-cover;
+  }
+
+  /* When there is no picture (or it fails to load): a plain printed cover, title and author on a
+     coloured cloth, with a darker strip where the spine would be. */
+  .cover-plain {
+    @apply absolute inset-0 flex flex-col justify-between overflow-hidden p-[9%] pl-[14%] text-white;
+    background: var(--cloth, var(--color-brand));
+    container-type: inline-size;
+  }
+  .cover-plain::before {
+    content: "";
+    @apply absolute inset-y-0 left-0 w-[6%] bg-black/20;
+  }
+  .cover-plain-title {
+    @apply line-clamp-5 font-serif leading-[1.15] font-semibold;
+    font-size: clamp(0.75rem, 12.5cqw, 2rem);
+    overflow-wrap: anywhere;
+  }
+  .cover-plain-author {
+    @apply line-clamp-2 leading-tight opacity-85;
+    font-size: clamp(0.6rem, 7cqw, 1rem);
+  }
+
+  /* On a thumbnail (a cart line, the order summary) there is no room for words: just the cloth. */
+  @container (max-width: 4.5rem) {
+    .cover-plain-title,
+    .cover-plain-author {
+      display: none;
+    }
+  }
+
+  /* ---------- pop-ups (the order review, the filters, the account's forms; the menu) ---------- */
+
+  dialog.modal {
+    @apply m-auto max-h-[calc(100dvh-2rem)] w-[min(100vw-2rem,44rem)] overflow-y-auto overscroll-contain rounded-lg bg-paper p-0 text-ink shadow-lift;
+  }
+  dialog.modal::backdrop,
+  .drawer::backdrop {
+    background: rgb(19 36 44 / 0.55);
+  }
+
+  /* A panel that slides in from the left edge. Used with the browser's own popover feature,
+     so it closes on Escape or a click outside without any JavaScript. */
+  .drawer {
+    @apply fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(92vw,26rem)] max-w-none overflow-y-auto border-0 bg-paper p-0 text-ink shadow-lift;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
 }

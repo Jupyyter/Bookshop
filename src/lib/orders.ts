@@ -1,56 +1,102 @@
-import { and, asc, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { db } from "@/db";
-import { cartItems, orderItems, orders, type ShipmentEventType, shipmentEvents, shipments } from "@/db/schema";
+import { books, cartItems, checkouts, orderItems, orders, type ShipmentEventType, shipmentEvents, shipments } from "@/db/schema";
 import { orderConfirmationEmail } from "@/emails/order-confirmation";
 import { rememberAddress } from "@/lib/addresses";
 import { CARRIER_NAME, planShipment } from "@/lib/courier";
 import { sendEmail } from "@/lib/email";
-import { findPlace } from "@/lib/romania";
+import { geocodeAddress } from "@/lib/geocode";
 import { getStripe } from "@/lib/stripe";
 
-// Called by the webhook AND by the success page. Whichever arrives first does the work;
-// the second call finds the order already paid and changes nothing (and sends no second email).
+// An order exists only once it has been paid.
+//
+// Pressing "Pay" at the checkout does NOT create an order. It saves a "checkout": a snapshot of
+// what the buyer was about to pay for (books, prices, address, delivery), and opens Stripe's
+// payment page for exactly that. Then one of two things happens:
+//   - Stripe confirms the payment → fulfillCheckout() turns the snapshot into an order;
+//   - the buyer leaves or the payment page expires → the snapshot is thrown away, and the cart is
+//     exactly as they left it, because nothing ever touched it.
+
+// The short number people see and quote: the first 8 characters of the order's ID.
+export function orderNumber(orderId: string): string {
+  return orderId.slice(0, 8).toUpperCase();
+}
+
+// Called by the webhook AND by the thank-you page. Whichever arrives first does the work;
+// the second call finds the snapshot gone and changes nothing (and sends no second email).
 export async function fulfillCheckout(sessionId: string): Promise<void> {
   // Always ask Stripe directly. Never trust payment information that came through a browser.
   const session = await getStripe().checkout.sessions.retrieve(sessionId);
   if (session.mode !== "payment") return; // e.g. the "add a card" page: no order involved
   if (session.payment_status === "unpaid") return; // not paid (yet), nothing to do
 
-  const orderId = session.metadata?.orderId;
-  if (!orderId) return;
+  const checkoutId = session.metadata?.checkoutId;
+  if (!checkoutId) return;
 
-  const shipping = session.collected_information?.shipping_details;
-  const paymentIntentId =
-    typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id ?? null);
+  const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id ?? null);
   const paidAt = new Date();
 
-  // The transaction returns the order's id only if THIS call is the one that marked it paid.
-  const paidOrderId = await db.transaction(async (tx) => {
-    // "AND status = 'pending'" is what makes repeats harmless: only the first call matches a row.
-    const [order] = await tx
-      .update(orders)
-      .set({
-        status: "paid",
-        paidAt,
-        email: session.customer_details?.email ?? null,
-        totalCents: session.amount_total,
-        shippingCents: session.total_details?.amount_shipping ?? null,
-        shippingName: shipping?.name ?? null,
-        shippingAddress: shipping?.address ?? null,
-        stripePaymentIntentId: paymentIntentId,
-      })
-      .where(and(eq(orders.id, orderId), eq(orders.stripeSessionId, session.id), eq(orders.status, "pending")))
-      .returning({ id: orders.id, cartId: orders.cartId, userId: orders.userId });
+  // Where the parcel goes, on the map: looked up before the transaction, because it asks another
+  // server, and nothing should wait for that while rows are locked. Null when it can't be found.
+  const [pending] = await db.select({ shippingAddress: checkouts.shippingAddress }).from(checkouts).where(eq(checkouts.id, checkoutId));
+  const door = pending ? await geocodeAddress(pending.shippingAddress) : null;
 
-    if (!order) return null; // already handled earlier
+  // The transaction returns the new order's id only if THIS call is the one that created it.
+  const newOrderId = await db.transaction(async (tx) => {
+    // Deleting the snapshot is what makes repeats harmless: only the first call gets the row back.
+    // A second call running at the same moment waits here, then finds nothing to delete.
+    const [checkout] = await tx
+      .delete(checkouts)
+      .where(and(eq(checkouts.id, checkoutId), eq(checkouts.stripeSessionId, session.id)))
+      .returning();
+    if (!checkout) return null; // already turned into an order earlier
 
-    // Hand the parcel to the courier: plan every step of the trip to the buyer's town.
-    const destination = findPlace(shipping?.address?.city, shipping?.address?.state);
-    const plan = planShipment(destination, paidAt);
+    // The order takes over the snapshot's ID, so the number the buyer saw stays the same.
+    await tx.insert(orders).values({
+      id: checkout.id,
+      cartId: checkout.cartId,
+      userId: checkout.userId,
+      currency: checkout.currency,
+      subtotalCents: checkout.subtotalCents,
+      shippingCents: checkout.shippingCents,
+      totalCents: session.amount_total ?? checkout.totalCents, // what Stripe actually charged
+      shippingMethod: checkout.shippingMethod,
+      email: checkout.email,
+      shippingName: checkout.shippingName,
+      shippingPhone: checkout.shippingPhone,
+      shippingAddress: checkout.shippingAddress,
+      timeZone: checkout.timeZone,
+      stripeSessionId: session.id,
+      stripePaymentIntentId: paymentIntentId,
+      paidAt,
+    });
+    await tx.insert(orderItems).values(checkout.lines.map((line) => ({ orderId: checkout.id, ...line })));
+
+    // Take the copies off the shelf. The rows are locked first, so two orders for the last copy
+    // are handled one after the other, each seeing the stock the other one left.
+    const bookIds = checkout.lines.map((line) => line.bookId);
+    const shelf = await tx.select({ id: books.id, availability: books.availability, stock: books.stock }).from(books).where(inArray(books.id, bookIds)).for("update");
+    const onShelf = new Map(shelf.map((book) => [book.id, book]));
+    // If any book has to come from the publisher first, the whole parcel waits for it.
+    const waitsForSupplier = checkout.lines.some((line) => {
+      const book = onShelf.get(line.bookId);
+      return !book || book.availability !== "in_stock" || book.stock < line.quantity;
+    });
+    for (const line of checkout.lines) {
+      // Selling the last copy turns "in stock" into "ordered on request" instead of showing zero.
+      await tx.execute(sql`
+        update books set
+          availability = case when availability = 'in_stock' and stock <= ${line.quantity} then 'supplier' else availability end,
+          stock = greatest(stock - ${line.quantity}, 0)
+        where id = ${line.bookId}`);
+    }
+
+    // Hand the parcel to the delivery service: plan every step of the trip to the buyer's town.
+    const plan = planShipment(checkout.shippingAddress, paidAt, checkout.shippingMethod, waitsForSupplier, door);
     const [shipment] = await tx
       .insert(shipments)
-      .values({ orderId: order.id, carrier: CARRIER_NAME, trackingNumber: plan.trackingNumber })
+      .values({ orderId: checkout.id, carrier: CARRIER_NAME, trackingNumber: plan.trackingNumber })
       .returning({ id: shipments.id });
     await tx.insert(shipmentEvents).values(
       plan.events.map((event) => ({
@@ -66,34 +112,30 @@ export async function fulfillCheckout(sessionId: string): Promise<void> {
 
     // Signed-in customer: keep the address they used, so next time it's already in their address book.
     // It runs in a "savepoint" (a transaction inside the transaction): if saving the address fails,
-    // only that part is undone. A bad address must never undo marking a real payment as paid.
-    const userId = order.userId;
+    // only that part is undone. A bad address must never undo recording a real payment.
+    const userId = checkout.userId;
     if (userId) {
       await tx
-        .transaction((savepoint) => rememberAddress(savepoint, userId, shipping?.name, shipping?.address))
+        .transaction((savepoint) => rememberAddress(savepoint, userId, checkout.shippingName, checkout.shippingAddress, checkout.shippingPhone))
         .catch((error) => console.error("Could not save the order's address:", error));
     }
 
     // Take the books that were just bought out of the cart. Anything added since stays there.
-    if (order.cartId) {
-      const bought = await tx.select({ bookId: orderItems.bookId }).from(orderItems).where(eq(orderItems.orderId, order.id));
-      if (bought.length > 0) {
-        await tx.delete(cartItems).where(
-          and(
-            eq(cartItems.cartId, order.cartId),
-            inArray(
-              cartItems.bookId,
-              bought.map((item) => item.bookId),
-            ),
-          ),
-        );
-      }
+    if (checkout.cartId) {
+      await tx.delete(cartItems).where(and(eq(cartItems.cartId, checkout.cartId), inArray(cartItems.bookId, bookIds)));
     }
 
-    return order.id;
+    return checkout.id;
   });
 
-  if (!paidOrderId) return;
+  if (!newOrderId) {
+    // Normally this just means the other caller (webhook or thank-you page) got here first.
+    // If there is no order either, a payment arrived that we have no record of: that must never
+    // pass silently, because someone paid and has to be refunded by hand.
+    const [existing] = await db.select({ id: orders.id }).from(orders).where(eq(orders.stripeSessionId, session.id));
+    if (!existing) console.error(`PAID WITHOUT AN ORDER: Stripe session ${session.id} is paid, but checkout ${checkoutId} no longer exists. Refund it in the Stripe dashboard.`);
+    return;
+  }
 
   // Email the buyer. after() runs this once the response has been sent, so neither Stripe (waiting
   // on the webhook) nor the buyer (waiting on the thank-you page) waits for the mail server.
@@ -101,16 +143,16 @@ export async function fulfillCheckout(sessionId: string): Promise<void> {
   // and a mail server that's down can't undo a payment that already happened.
   after(async () => {
     try {
-      await sendOrderConfirmation(paidOrderId);
+      await sendOrderConfirmation(newOrderId);
     } catch (error) {
-      console.error(`Could not send the confirmation email for order ${paidOrderId}:`, error);
+      console.error(`Could not send the confirmation email for order ${newOrderId}:`, error);
     }
   });
 }
 
 async function sendOrderConfirmation(orderId: string): Promise<void> {
   const order = await getOrderDetails(orderId);
-  if (!order?.email) return; // Stripe always collects an email, but never assume
+  if (!order?.email) return;
 
   const siteUrl = process.env.SITE_URL;
   if (!siteUrl) throw new Error("SITE_URL is not set, so the email can't link back to the shop.");
@@ -118,19 +160,60 @@ async function sendOrderConfirmation(orderId: string): Promise<void> {
   await sendEmail({ to: order.email, ...orderConfirmationEmail(order, siteUrl) });
 }
 
-// The buyer never paid and Stripe closed the payment page.
+// The buyer never paid and Stripe closed the payment page: forget the snapshot.
 export async function expireCheckout(sessionId: string): Promise<void> {
-  await db
-    .update(orders)
-    .set({ status: "expired" })
-    .where(and(eq(orders.stripeSessionId, sessionId), eq(orders.status, "pending")));
+  await db.delete(checkouts).where(eq(checkouts.stripeSessionId, sessionId));
+}
+
+// Before a new payment page is opened for a cart, close the ones opened for it earlier, so a
+// forgotten browser tab can't pay for an older version of the same cart a second time.
+// Returns "paid" in the rare case one of them turns out to have been paid a moment ago.
+export async function retireOpenCheckouts(cartId: string): Promise<"clear" | "paid"> {
+  const open = await db.select({ id: checkouts.id, stripeSessionId: checkouts.stripeSessionId }).from(checkouts).where(eq(checkouts.cartId, cartId));
+  let outcome: "clear" | "paid" = "clear";
+
+  for (const checkout of open) {
+    if (!checkout.stripeSessionId) {
+      // Never reached Stripe (the request was interrupted): nothing can be paid, just remove it.
+      await db.delete(checkouts).where(eq(checkouts.id, checkout.id));
+      continue;
+    }
+    try {
+      await getStripe().checkout.sessions.expire(checkout.stripeSessionId);
+      await db.delete(checkouts).where(eq(checkouts.id, checkout.id));
+    } catch {
+      // Stripe refuses to expire a page that is already finished. Find out which way it finished.
+      try {
+        const session = await getStripe().checkout.sessions.retrieve(checkout.stripeSessionId);
+        if (session.status === "complete") {
+          await fulfillCheckout(session.id);
+          outcome = "paid";
+        } else if (session.status === "expired") {
+          await db.delete(checkouts).where(eq(checkouts.id, checkout.id));
+        }
+        // Still open and Stripe unreachable: keep the snapshot. If that page does get paid, the
+        // order can still be created from it; if not, it is cleaned up below once it's too old.
+      } catch (error) {
+        console.error(`Could not close payment page ${checkout.stripeSessionId}:`, error);
+      }
+    }
+  }
+
+  // Payment pages live for one hour, so a snapshot older than three can never be paid any more.
+  await db.delete(checkouts).where(lt(checkouts.createdAt, sql`now() - interval '3 hours'`));
+  return outcome;
+}
+
+// The payment page this session id belongs to is still waiting (or was abandoned): used by the
+// thank-you page to tell "not paid yet" apart from "no such payment".
+export async function findOpenCheckout(sessionId: string) {
+  const [checkout] = await db.select({ id: checkouts.id }).from(checkouts).where(eq(checkouts.stripeSessionId, sessionId));
+  return checkout ?? null;
 }
 
 export async function getOrderBySessionId(sessionId: string) {
-  const [order] = await db.select().from(orders).where(eq(orders.stripeSessionId, sessionId));
-  if (!order) return null;
-  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id));
-  return { ...order, items };
+  const [order] = await db.select({ id: orders.id }).from(orders).where(eq(orders.stripeSessionId, sessionId));
+  return order ? getOrderDetails(order.id) : null;
 }
 
 // Everything the order page needs: the order, its books, the parcel and every step of its trip.
@@ -139,15 +222,11 @@ export async function getOrderDetails(orderId: string) {
   if (!order) return null;
 
   const [items, [shipment]] = await Promise.all([
-    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(asc(orderItems.title)),
     db.select().from(shipments).where(eq(shipments.orderId, order.id)),
   ]);
   const events = shipment
-    ? await db
-        .select()
-        .from(shipmentEvents)
-        .where(eq(shipmentEvents.shipmentId, shipment.id))
-        .orderBy(asc(shipmentEvents.happensAt))
+    ? await db.select().from(shipmentEvents).where(eq(shipmentEvents.shipmentId, shipment.id)).orderBy(asc(shipmentEvents.happensAt))
     : [];
 
   return { ...order, items, shipment: shipment ?? null, events };
@@ -160,18 +239,16 @@ export type OrderDetails = NonNullable<Awaited<ReturnType<typeof getOrderDetails
 export async function listOrdersForUser(user: { id: string; email: string; emailVerified: boolean }) {
   const placedSignedIn = eq(orders.userId, user.id);
   const placedAsGuest = and(isNull(orders.userId), sql`lower(${orders.email}) = lower(${user.email})`);
-  return listPaidOrders(user.emailVerified ? or(placedSignedIn, placedAsGuest)! : placedSignedIn);
+  return listOrders(user.emailVerified ? or(placedSignedIn, placedAsGuest)! : placedSignedIn);
 }
 
 // Without an account: the orders placed from this browser (they share the cart cookie).
 export async function listOrdersForCart(cartId: string) {
-  return listPaidOrders(eq(orders.cartId, cartId));
+  return listOrders(eq(orders.cartId, cartId));
 }
 
-// Paid orders matching `which`, newest first, each with the latest step its parcel has reached.
-// Checkouts that were abandoned or never paid stay in the database but are never listed:
-// the buyer doesn't think of them as orders.
-async function listPaidOrders(which: SQL) {
+// The orders matching `which`, newest first, each with the latest step its parcel has reached.
+async function listOrders(which: SQL) {
   // Two small subqueries in plain SQL. The table aliases (e, s, oi) keep every column name
   // unambiguous; "orders"."id" refers to the order in the row being listed.
   const latestEvent = sql<ShipmentEventType | null>`(
@@ -184,16 +261,13 @@ async function listPaidOrders(which: SQL) {
   const itemCount = sql<number>`(
     select coalesce(sum(oi.quantity), 0)::int from order_items oi where oi.order_id = "orders"."id"
   )`;
+  const firstTitle = sql<string | null>`(
+    select oi.title from order_items oi where oi.order_id = "orders"."id" order by oi.title limit 1
+  )`;
 
   return db
-    .select({
-      id: orders.id,
-      paidAt: orders.paidAt,
-      totalCents: orders.totalCents,
-      latestEvent,
-      itemCount,
-    })
+    .select({ id: orders.id, paidAt: orders.paidAt, totalCents: orders.totalCents, latestEvent, itemCount, firstTitle })
     .from(orders)
-    .where(and(which, eq(orders.status, "paid")))
+    .where(which)
     .orderBy(desc(orders.paidAt));
 }

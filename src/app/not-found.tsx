@@ -2,12 +2,17 @@ import Link from "next/link";
 
 export default function NotFound() {
   return (
-    <main className="mx-auto w-full max-w-5xl px-6 py-24 text-center font-sans">
-      <h1 className="text-3xl font-bold">Page not found</h1>
-      <p className="mt-2 text-zinc-500">This book or page does not exist.</p>
-      <Link href="/" className="mt-6 inline-block underline">
-        Back to all books
-      </Link>
+    <main className="wrap py-20 text-center">
+      <h1 className="page-title">We couldn&apos;t find that page</h1>
+      <p className="lead mx-auto">The book may have left our shelves, or the link has a typo in it. Try the search field at the top, or start from one of these.</p>
+      <p className="mt-7 flex flex-wrap justify-center gap-3">
+        <Link href="/" className="btn btn-primary">
+          Go to the home page
+        </Link>
+        <Link href="/c/bestsellers" className="btn btn-secondary">
+          Browse the bestsellers
+        </Link>
+      </p>
     </main>
   );
 }

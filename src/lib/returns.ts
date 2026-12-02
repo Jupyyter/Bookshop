@@ -95,9 +95,9 @@ export function returnProgress(ret: Return, now = new Date()) {
 
 // ---------- refunds ----------
 
-// Called after pages that show returns have been sent (see after() in those pages): every return whose
-// books have "arrived" by now gets its refund sent to Stripe. In production a scheduled job would call
-// this every few minutes too, so refunds don't wait for someone to open a page.
+// Every return whose books have "arrived" by now gets its refund sent to Stripe. Called every few
+// seconds by the shop's clock (lib/clock.ts), and also right after pages that show returns have been
+// sent (see after() in those pages), so whoever is looking sees it as soon as possible.
 export async function processDueRefunds(): Promise<void> {
   const now = new Date();
   const fiveMinutesAgo = new Date(now.getTime() - 5 * 60_000);

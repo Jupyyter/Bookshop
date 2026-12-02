@@ -1,12 +1,14 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
+import { username } from "better-auth/plugins";
 import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { existingAccountEmail, resetPasswordEmail, verifyEmailEmail } from "@/emails/account";
 import { type Email, sendEmail } from "@/lib/email";
 import { moveGuestCartToAccount } from "@/lib/guest-cart";
+import { isValidUsername, USERNAME_MAX, USERNAME_MIN, usernameFrom } from "@/lib/usernames";
 
 // Accounts, sign-in and everything around them, handled by Better Auth.
 // It hashes passwords, creates sessions, makes the secret links for confirming an email or
@@ -96,6 +98,17 @@ export const auth = betterAuth({
   rateLimit: { storage: "database" },
 
   databaseHooks: {
+    user: {
+      create: {
+        // An account made through Google has no username yet: it gets the name Google gives.
+        before: async (user) => {
+          const data = user as typeof user & { username?: string | null };
+          if (data.username) return { data: user };
+          const name = await usernameFrom(user.name, user.email);
+          return { data: { ...user, username: name.toLowerCase(), displayUsername: name } };
+        },
+      },
+    },
     session: {
       create: {
         // A new session means someone just signed in: bring along what they put in the cart as a guest.
@@ -110,7 +123,13 @@ export const auth = betterAuth({
     },
   },
 
-  plugins: [nextCookies()], // lets server code refresh the session cookie (must be the last plugin)
+  plugins: [
+    // Every account has a username (see lib/usernames.ts), which also works for signing in instead of
+    // the email. It is stored in lowercase ("Ana Reads" and "ana reads" are the same account) and
+    // shown as typed.
+    username({ minUsernameLength: USERNAME_MIN, maxUsernameLength: USERNAME_MAX, usernameValidator: isValidUsername }),
+    nextCookies(), // lets server code refresh the session cookie (must be the last plugin)
+  ],
 });
 
 export type User = typeof auth.$Infer.Session.user;

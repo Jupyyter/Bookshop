@@ -1,22 +1,23 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 import { moveToCart, removeFromWishlist } from "@/app/actions/wishlist";
+import { BookCover } from "@/components/book-cover";
 import { CompareToggle } from "@/components/compare";
+import { Price } from "@/components/price";
+import { AVAILABILITY_LABEL, authorLine, bookPath, getBookCards } from "@/lib/books";
 import { formatDate } from "@/lib/dates";
-import { coverUrl, getBookDetails } from "@/lib/openlibrary";
-import { formatPrice, priceCentsFor } from "@/lib/pricing";
 import { requireUser } from "@/lib/session";
 import { listWishlist } from "@/lib/wishlist";
+import { viewerTimeZone } from "@/lib/visitor";
 
 export const metadata: Metadata = { title: "Your wishlist" };
 
 export default function WishlistPage() {
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 py-12 font-sans">
-      <h1 className="text-3xl font-bold tracking-tight">Your wishlist</h1>
-      <Suspense fallback={<p className="mt-8 text-zinc-500">Loading your wishlist…</p>}>
+    <main className="wrap page">
+      <h1 className="page-title">Your wishlist</h1>
+      <Suspense fallback={<div className="skeleton mt-8 h-64" />}>
         <Wishlist />
       </Suspense>
     </main>
@@ -25,61 +26,61 @@ export default function WishlistPage() {
 
 async function Wishlist() {
   const user = await requireUser("/wishlist");
-  const saved = await listWishlist(user.id);
+  const [saved, timeZone] = await Promise.all([listWishlist(user.id), viewerTimeZone()]);
 
   if (saved.length === 0) {
     return (
-      <div className="mt-8">
-        <p className="text-zinc-500">Nothing saved yet. Press ♡ Save on any book, or &quot;Save for later&quot; in your cart.</p>
-        <Link href="/" className="mt-4 inline-block underline">
-          Browse books
+      <div className="mt-6">
+        <p className="lead">Nothing saved yet. Press Save on any book, or &quot;Save for later&quot; in your cart, and it waits for you here.</p>
+        <Link href="/c/bestsellers" className="btn btn-primary mt-6">
+          Browse the bestsellers
         </Link>
       </div>
     );
   }
 
-  // Titles, covers and prices are looked up now (from the cache), so they're always current.
-  const items = await Promise.all(
-    saved.map(async (item) => {
-      const result = await getBookDetails(item.bookId);
-      return { ...item, book: result.status === "found" ? result.book : null };
-    }),
-  );
+  // Titles, covers and prices are looked up now, so they're always today's.
+  const cards = await getBookCards(saved.map((item) => item.bookId));
 
+  // A grid of books like every other list in the shop, each with what can be done with it.
   return (
-    <ul className="mt-8 divide-y divide-zinc-200 dark:divide-zinc-800">
-      {items.map(({ bookId, addedAt, book }) => (
-        <li key={bookId} className="flex gap-4 py-4">
-          <Link href={`/books/${bookId}`} className="relative h-28 w-20 shrink-0 overflow-hidden rounded bg-zinc-200 dark:bg-zinc-800">
-            {book?.coverId && <Image src={coverUrl(book.coverId)} alt="" fill sizes="80px" className="object-cover" />}
-          </Link>
-          <div className="flex flex-1 flex-col justify-between gap-2">
-            <div>
-              <Link href={`/books/${bookId}`} className="font-semibold hover:underline">
-                {book?.title ?? "This book is unavailable right now"}
-              </Link>
-              {book && <p className="text-sm text-zinc-500">{book.authors.join(", ") || "Unknown author"}</p>}
-              <p className="text-xs text-zinc-500">Saved {formatDate(addedAt)}</p>
+    <ul className="mt-6 grid grid-cols-2 gap-x-5 gap-y-10 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+      {saved.map(({ bookId, addedAt }) => {
+        const book = cards.get(bookId);
+        if (!book) return null;
+        const buyable = book.availability !== "out_of_stock";
+        return (
+          <li key={bookId} className="flex flex-col">
+            <Link href={bookPath(book)} className="block" tabIndex={-1} aria-hidden="true">
+              <BookCover id={book.id} title={book.title} author={book.authors[0]} src={book.coverUrl} isbn={book.isbn} />
+            </Link>
+            <Link href={bookPath(book)} className="mt-3 line-clamp-2 font-serif leading-snug font-semibold hover:underline">
+              {book.title}
+            </Link>
+            <p className="truncate text-sm text-muted">{authorLine(book.authors)}</p>
+            <div className="mt-1.5">
+              <Price book={book} />
             </div>
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              {book && (
+            <p className="mt-1 text-sm text-muted">
+              <span className={book.availability === "in_stock" ? "text-ok" : book.availability === "supplier" ? "text-warn" : ""}>{AVAILABILITY_LABEL[book.availability]}</span>
+              <span className="block">Saved on {formatDate(addedAt, timeZone)}</span>
+            </p>
+            <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3">
+              {buyable && (
                 <form action={moveToCart}>
                   <input type="hidden" name="bookId" value={bookId} />
-                  <button className="rounded-lg bg-zinc-900 px-3 py-1.5 font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200">
-                    Move to cart
-                  </button>
+                  <button className="btn btn-buy btn-sm">Move to cart</button>
                 </form>
               )}
-              {book && <CompareToggle bookId={bookId} title={book.title} />}
               <form action={removeFromWishlist}>
                 <input type="hidden" name="bookId" value={bookId} />
-                <button className="text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100">Remove</button>
+                <button className="btn-text">Remove</button>
               </form>
+              <CompareToggle bookId={bookId} title={book.title} />
             </div>
-          </div>
-          {book && <p className="font-semibold">{formatPrice(priceCentsFor(book.id, book.pages))}</p>}
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }

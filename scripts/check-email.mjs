@@ -63,7 +63,7 @@ if (to) {
   await transporter.sendMail({
     from: from ?? user,
     to,
-    subject: "Bookshop test email",
+    subject: "Test email from the shop",
     text: "If you can read this, the shop can send emails.",
   });
   console.log(`✅ Test email sent to ${to}. Check the inbox and the spam folder.`);

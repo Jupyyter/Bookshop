@@ -1,38 +1,54 @@
-"use client"; // this component runs in the browser, because it reacts to clicks
+"use client"; // runs in the browser, because it reacts to clicks
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { addToCart } from "@/app/actions/cart";
+import { CartIcon, CheckIcon } from "@/components/icons";
 
-export function AddToCartButton({ bookId }: { bookId: string }) {
+// "Add to cart". Big on a book's page, compact under a book in a list.
+export function AddToCartButton({ bookId, title, compact = false }: { bookId: string; title: string; compact?: boolean }) {
   const [isPending, startTransition] = useTransition();
-  const [message, setMessage] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   function handleClick() {
     startTransition(async () => {
       try {
-        const result = await addToCart(bookId); // runs on the server, like a remote function call
-        setMessage(result.message);
+        setResult(await addToCart(bookId)); // runs on the server, like calling a function far away
       } catch {
-        setMessage("Could not reach the server. Try again.");
+        setResult({ ok: false, message: "Could not reach the shop. Check your connection and try again." });
       }
     });
   }
 
+  if (compact) {
+    return (
+      <>
+        <button type="button" onClick={handleClick} disabled={isPending} className="btn btn-add btn-sm btn-block" aria-label={`Add ${title} to cart`}>
+          {result?.ok && !isPending ? <CheckIcon className="size-4" /> : <CartIcon className="size-4" />}
+          {isPending ? "Adding…" : result?.ok ? "Added" : "Add to cart"}
+        </button>
+        {/* Announced to screen readers; shown only when something went wrong. */}
+        <p role="status" className={result && !result.ok ? "field-error" : "sr-only"}>
+          {result?.message}
+        </p>
+      </>
+    );
+  }
+
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-4">
-      <button
-        type="button"
-        onClick={handleClick}
-        disabled={isPending}
-        className="rounded-lg bg-zinc-900 px-6 py-3 font-medium text-white transition hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
-      >
+    <div>
+      <button type="button" onClick={handleClick} disabled={isPending} className="btn btn-buy min-h-12 w-full px-8 text-base sm:w-auto">
+        <CartIcon />
         {isPending ? "Adding…" : "Add to cart"}
       </button>
-      {message && (
-        <p role="status" className="text-sm text-zinc-500">
-          {message}
-        </p>
-      )}
+      <p role="status" className={`mt-2 text-[0.9375rem] ${result ? (result.ok ? "text-ok" : "font-medium text-sale") : "sr-only"}`}>
+        {result?.message}{" "}
+        {result?.ok && (
+          <Link href="/cart" className="link font-semibold">
+            View cart
+          </Link>
+        )}
+      </p>
     </div>
   );
 }

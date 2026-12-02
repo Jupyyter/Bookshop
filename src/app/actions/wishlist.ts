@@ -3,8 +3,8 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { MAX_WISHLIST } from "@/db/schema";
-import { addItem, setItemQuantity } from "@/lib/cart";
-import { getBookDetails, isBookId } from "@/lib/openlibrary";
+import { addItem, quantityLimit, setItemQuantity } from "@/lib/cart";
+import { getBookCards, isBookId } from "@/lib/books";
 import { getCurrentUser } from "@/lib/session";
 import { addToWishlist, removeFromWishlistDb } from "@/lib/wishlist";
 
@@ -21,8 +21,8 @@ export async function setWishlisted(
   if (!isBookId(bookId) || typeof saved !== "boolean") return { error: "That is not a valid book." };
 
   if (saved) {
-    const book = await getBookDetails(bookId); // cached, so cheap; keeps made-up IDs out of the list
-    if (book.status !== "found") return { error: "This book is not available." };
+    const book = (await getBookCards([bookId])).get(bookId); // keeps made-up IDs out of the list
+    if (!book) return { error: "This book is no longer in the shop." };
     if ((await addToWishlist(user.id, bookId)) === "full") {
       return { error: `Your wishlist can hold ${MAX_WISHLIST} books. Remove some first.` };
     }
@@ -49,8 +49,11 @@ export async function moveToCart(form: FormData): Promise<void> {
   const bookId = String(form.get("bookId") ?? "");
   if (!isBookId(bookId)) return;
 
-  // Leave it in the wishlist if the cart refused it (cart full), so nothing gets lost.
-  const outcome = await addItem(bookId);
+  // Leave it in the wishlist if it can't go in the cart (sold out, or the cart is full), so nothing gets lost.
+  const book = (await getBookCards([bookId])).get(bookId);
+  const limit = book ? quantityLimit(book) : 0;
+  if (limit === 0) return;
+  const outcome = await addItem(bookId, limit);
   if (outcome !== "cart-full") await removeFromWishlistDb(user.id, bookId);
   refresh();
 }

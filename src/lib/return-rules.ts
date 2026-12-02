@@ -32,14 +32,4 @@ export function refundFor(opts: {
   return { itemsCents, shippingCents, totalCents: itemsCents + shippingCents };
 }
 
-// The simulated trip back to us, like the delivery: shortened to minutes so you can watch it happen.
-export function planReturnTrip(startedAt: Date) {
-  const later = (minutes: number) => new Date(startedAt.getTime() + minutes * 60_000);
-  return {
-    droppedOffAt: later(2), // the courier picks the parcel up
-    receivedAt: later(4), // it arrives at our warehouse
-    refundDueAt: later(5), // checked, refund goes out
-  };
-}
-
 export const RETURN_STEPS = ["Return started", "On its way back", "Received", "Refunded"] as const;

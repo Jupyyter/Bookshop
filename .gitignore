@@ -42,3 +42,6 @@ yarn-error.log*
 next-env.d.ts
    # copied from node_modules by scripts/copy-map-worker.mjs
    /public/maplibre-gl-worker.mjs
+
+# the book dataset, downloaded by `npm run db:seed`
+/data

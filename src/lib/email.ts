@@ -28,8 +28,8 @@ export async function sendEmail(email: Email): Promise<void> {
   await getTransporter().sendMail({ from, ...email });
 }
 
-// Text that came from somewhere else (book titles from Open Library, names and addresses typed
-// on the payment page) must never be read as HTML. Otherwise a name like "<a href=...>" would
+// Text that came from somewhere else (book titles from the catalogue data, names and addresses
+// typed at the checkout) must never be read as HTML. Otherwise a name like "<a href=...>" would
 // turn into a real link inside our email. React does this for web pages automatically;
 // in a hand-built email we have to do it ourselves.
 export function escapeHtml(value: string): string {
