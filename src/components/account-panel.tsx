@@ -18,7 +18,7 @@ export function AccountPanel({
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className={`@container panel flex min-w-0 scroll-mt-6 flex-col p-4 ${className}`}>
+    <section id={id} aria-labelledby={`${id}-title`} className={`@container panel flex min-w-0 flex-col p-4 ${className}`}>
       <h2 id={`${id}-title`} className="border-b border-line pb-2 text-lg">
         {title}
         {count !== undefined && count > 0 && <span className="ml-2 font-sans text-sm font-semibold text-muted">{count}</span>}

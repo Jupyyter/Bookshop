@@ -7,6 +7,7 @@ import { DELIVERY_SERVICE } from "@/lib/site";
 
 type ReturnForEmail = {
   id: string;
+  orderId: string;
   returnCode: string;
   refundCents: number;
   includesShipping: boolean;
@@ -48,7 +49,7 @@ export function returnStartedEmail(ret: ReturnForEmail, siteUrl: string) {
       `Once the books are back with us and checked, we refund ${amount}${ret.includesShipping ? " (including delivery)" : ""} to the card you paid with.`,
     ],
     ret,
-    `${siteUrl}/account/returns/${ret.id}`,
+    `${siteUrl}/orders/${ret.orderId}#return-${ret.returnCode}`,
     "Follow your return",
   );
 }
@@ -63,7 +64,7 @@ export function refundSentEmail(ret: ReturnForEmail, siteUrl: string) {
       "Banks usually take 5 to 10 working days to show a refund on your statement.",
     ],
     ret,
-    `${siteUrl}/account/returns/${ret.id}`,
-    "See your return",
+    `${siteUrl}/orders/${ret.orderId}#return-${ret.returnCode}`,
+    "See your order",
   );
 }

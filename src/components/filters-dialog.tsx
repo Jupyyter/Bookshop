@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { loadFilterOptions, searchFilterValues } from "@/app/actions/filters";
 import { CheckIcon, CloseIcon, FilterIcon, SearchIcon } from "@/components/icons";
 import { Modal, ModalFooter } from "@/components/modal";
@@ -11,6 +11,12 @@ import type { AppliedFilter, Facet, Scope } from "@/lib/listing";
 // at the checkout). In the pop-up you tick filters from every group, see them collected under
 // "Selected", search for a particular author or publisher, and watch the number of matching
 // books change. Nothing happens to the page until "Show … books": that applies them all at once.
+//
+// The pop-up opens complete, never half drawn: the options are asked for as soon as the pointer
+// reaches the button (or it gets the keyboard focus, or a finger touches it), and a click opens the
+// pop-up when they are there, usually at once. Every answer is kept for as long as the page is
+// open, so opening the pop-up again, or ticking back to an earlier choice, needs no new question.
+// The pop-up has a fixed height, so it doesn't jump when the lists under it grow or shrink.
 
 type Props = {
   scope: Scope;
@@ -21,34 +27,94 @@ type Props = {
   applied: AppliedFilter[];
 };
 
+type Options = { facets: Facet[]; total: number };
+type Load = (filters: Record<string, string[]>) => Promise<Options>;
+
 const whole = new Intl.NumberFormat("en");
 const keyOf = (key: string, value: string) => `${key}\u0000${value}`;
+const OPEN_ANYWAY_MS = 1500; // a slow answer: open with placeholders rather than keep waiting
+
+// { lang: ["French"], author: ["…"] }, the same way every time, whatever order things were ticked in.
+function filtersFrom(chosen: Iterable<Pick<AppliedFilter, "key" | "value">>): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const filter of chosen) (result[filter.key] ??= []).push(filter.value);
+  for (const values of Object.values(result)) values.sort();
+  return Object.fromEntries(Object.entries(result).sort(([a], [b]) => a.localeCompare(b)));
+}
 
 export function FiltersButton(props: Props) {
+  const { scope, applied } = props;
   const [open, setOpen] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [first, setFirst] = useState<Options | null>(null);
+  const answers = useRef(new Map<string, Promise<Options>>());
+
+  // Asks the server once per choice of filters; the same question later gets the same answer.
+  const load = useCallback<Load>(
+    (filters) => {
+      const key = JSON.stringify([scope, filters]);
+      let answer = answers.current.get(key);
+      if (!answer) {
+        answer = loadFilterOptions(scope, filters);
+        answers.current.set(key, answer);
+        answer.catch(() => answers.current.delete(key)); // a failure is asked again next time
+      }
+      return answer;
+    },
+    [scope],
+  );
+  const appliedFilters = useMemo(() => filtersFrom(applied), [applied]);
+  const prepare = () => void load(appliedFilters).catch(() => {});
+
+  function show() {
+    if (waiting || open) return;
+    setWaiting(true);
+    let shown = false;
+    const reveal = (options: Options | null) => {
+      if (shown) return;
+      shown = true;
+      clearTimeout(timer);
+      if (options) setFirst(options);
+      setWaiting(false);
+      setOpen(true);
+    };
+    const timer = setTimeout(() => reveal(null), OPEN_ANYWAY_MS);
+    load(appliedFilters).then(reveal, () => reveal(null));
+  }
+
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="btn btn-secondary btn-sm" aria-haspopup="dialog">
-        <FilterIcon className="size-4" />
+      <button
+        type="button"
+        onClick={show}
+        onPointerEnter={prepare}
+        onPointerDown={prepare}
+        onFocus={prepare}
+        aria-busy={waiting}
+        className="btn btn-secondary btn-sm"
+        aria-haspopup="dialog"
+      >
+        {waiting ? <span className="size-4 animate-spin rounded-full border-2 border-ink/20 border-t-ink" aria-hidden="true" /> : <FilterIcon className="size-4" />}
         Filters
-        {props.applied.length > 0 && (
-          <span className="grid min-w-5 place-items-center rounded-full bg-brand px-1.5 text-xs font-bold text-white" aria-label={`${props.applied.length} in use`}>
-            {props.applied.length}
+        {applied.length > 0 && (
+          <span className="grid min-w-5 place-items-center rounded-full bg-brand px-1.5 text-xs font-bold text-white" aria-label={`${applied.length} in use`}>
+            {applied.length}
           </span>
         )}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Filters">
-        <FiltersPanel {...props} onDone={() => setOpen(false)} />
+      <Modal open={open} onClose={() => setOpen(false)} title="Filters" className="h-[min(100dvh-2rem,50rem)]">
+        <FiltersPanel {...props} load={load} first={first} onDone={() => setOpen(false)} />
       </Modal>
     </>
   );
 }
 
-function FiltersPanel({ scope, basePath, keep, sort, perPage, applied, onDone }: Props & { onDone: () => void }) {
+function FiltersPanel({ scope, basePath, keep, sort, perPage, applied, load, first, onDone }: Props & { load: Load; first: Options | null; onDone: () => void }) {
   const router = useRouter();
   // What is ticked in the pop-up so far, with names ("Author", "Terry Pratchett") for the tags.
   const [chosen, setChosen] = useState(() => new Map(applied.map((filter) => [keyOf(filter.key, filter.value), filter])));
-  const [options, setOptions] = useState<{ facets: Facet[]; total: number } | null>(null);
+  // The options for the filters in use came with the button, so the pop-up opens complete.
+  const [options, setOptions] = useState<Options | null>(first);
   const [text, setText] = useState("");
   const [found, setFound] = useState<{ text: string; facets: Facet[] } | null>(null);
   const [applying, setApplying] = useState(false);
@@ -56,27 +122,26 @@ function FiltersPanel({ scope, basePath, keep, sort, perPage, applied, onDone }:
   const firstLoad = useRef(true);
 
   // The same filters as the address bar holds them: { author: ["…"], lang: ["French"] }.
-  const filters = useMemo(() => {
-    const result: Record<string, string[]> = {};
-    for (const filter of chosen.values()) (result[filter.key] ??= []).push(filter.value);
-    for (const values of Object.values(result)) values.sort();
-    return result;
-  }, [chosen]);
+  const filters = useMemo(() => filtersFrom(chosen.values()), [chosen]);
 
   // The numbers next to the options, and the total, for what is ticked right now. A burst of
-  // clicks asks once; an answer that arrives after a newer question is thrown away.
+  // clicks asks once; an answer that arrives after a newer question is thrown away. Until it
+  // comes, the options of the previous choice stay on screen.
   useEffect(() => {
     let current = true;
     const delay = firstLoad.current ? 0 : 150;
     firstLoad.current = false;
     const timer = setTimeout(() => {
-      loadFilterOptions(scope, filters).then((result) => current && setOptions(result));
+      load(filters).then(
+        (result) => current && setOptions(result),
+        () => {}, // offline for a moment: the options shown stay, the next click asks again
+      );
     }, delay);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [scope, filters]);
+  }, [load, filters]);
 
   // The search box: matching authors, publishers, series and so on, from the whole list.
   const typed = text.trim();

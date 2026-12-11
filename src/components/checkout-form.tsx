@@ -199,7 +199,7 @@ export function CheckoutForm({ lines, subtotalCents, accountEmail, addresses, ar
       </div>
 
       {/* The summary stays in view on a wide screen while the form scrolls. */}
-      <aside className="panel lg:sticky lg:top-6" aria-label="Order summary">
+      <aside className="panel lg:sticky lg:top-[calc(var(--header-bar)+1.5rem)]" aria-label="Order summary">
         <h2 className="section-title">Your order</h2>
         <ul className="mt-4 space-y-3">
           {lines.map((line) => (
@@ -291,7 +291,7 @@ export function CheckoutForm({ lines, subtotalCents, accountEmail, addresses, ar
               </h3>
               <p className="mt-1.5 text-[0.9375rem] text-ink-soft">
                 <strong className="block text-ink">{SHIPPING_LABEL[fields.shippingMethod]}</strong>
-                Arrives {arrives[zone][fields.shippingMethod]}, with tracking on a map.
+                Arrives {arrives[zone][fields.shippingMethod]}, tracked all the way.
               </p>
             </section>
             <section aria-labelledby="review-contact">

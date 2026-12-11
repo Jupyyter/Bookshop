@@ -1,12 +1,12 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { db } from "@/db";
 import { books, cartItems, checkouts, orderItems, orders, type ShipmentEventType, shipmentEvents, shipments } from "@/db/schema";
 import { orderConfirmationEmail } from "@/emails/order-confirmation";
 import { rememberAddress } from "@/lib/addresses";
 import { CARRIER_NAME, planShipment } from "@/lib/courier";
+import type { ReturnSummary } from "@/lib/order-status";
 import { sendEmail } from "@/lib/email";
-import { geocodeAddress } from "@/lib/geocode";
 import { getStripe } from "@/lib/stripe";
 
 // An order exists only once it has been paid.
@@ -36,11 +36,6 @@ export async function fulfillCheckout(sessionId: string): Promise<void> {
 
   const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id ?? null);
   const paidAt = new Date();
-
-  // Where the parcel goes, on the map: looked up before the transaction, because it asks another
-  // server, and nothing should wait for that while rows are locked. Null when it can't be found.
-  const [pending] = await db.select({ shippingAddress: checkouts.shippingAddress }).from(checkouts).where(eq(checkouts.id, checkoutId));
-  const door = pending ? await geocodeAddress(pending.shippingAddress) : null;
 
   // The transaction returns the new order's id only if THIS call is the one that created it.
   const newOrderId = await db.transaction(async (tx) => {
@@ -92,8 +87,8 @@ export async function fulfillCheckout(sessionId: string): Promise<void> {
         where id = ${line.bookId}`);
     }
 
-    // Hand the parcel to the delivery service: plan every step of the trip to the buyer's town.
-    const plan = planShipment(checkout.shippingAddress, paidAt, checkout.shippingMethod, waitsForSupplier, door);
+    // Hand the parcel to the delivery service: plan every step of the trip to the buyer's door.
+    const plan = planShipment(checkout.shippingAddress, paidAt, checkout.shippingMethod, waitsForSupplier);
     const [shipment] = await tx
       .insert(shipments)
       .values({ orderId: checkout.id, carrier: CARRIER_NAME, trackingNumber: plan.trackingNumber })
@@ -216,13 +211,19 @@ export async function getOrderBySessionId(sessionId: string) {
   return order ? getOrderDetails(order.id) : null;
 }
 
-// Everything the order page needs: the order, its books, the parcel and every step of its trip.
+// Everything the order page needs: the order, its books (with their covers, when the book is still
+// in the catalogue), the parcel and every step of its trip.
 export async function getOrderDetails(orderId: string) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (!order) return null;
 
   const [items, [shipment]] = await Promise.all([
-    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)).orderBy(asc(orderItems.title)),
+    db
+      .select({ ...getTableColumns(orderItems), slug: books.slug, authors: books.authors, coverUrl: books.coverUrl, isbn: books.isbn })
+      .from(orderItems)
+      .leftJoin(books, eq(books.id, orderItems.bookId))
+      .where(eq(orderItems.orderId, order.id))
+      .orderBy(asc(orderItems.title)),
     db.select().from(shipments).where(eq(shipments.orderId, order.id)),
   ]);
   const events = shipment
@@ -247,7 +248,8 @@ export async function listOrdersForCart(cartId: string) {
   return listOrders(eq(orders.cartId, cartId));
 }
 
-// The orders matching `which`, newest first, each with the latest step its parcel has reached.
+// The orders matching `which`, newest first, each with the latest step its parcel has reached, when
+// it arrives, up to three covers, and how its returns stand.
 async function listOrders(which: SQL) {
   // Two small subqueries in plain SQL. The table aliases (e, s, oi) keep every column name
   // unambiguous; "orders"."id" refers to the order in the row being listed.
@@ -264,10 +266,39 @@ async function listOrders(which: SQL) {
   const firstTitle = sql<string | null>`(
     select oi.title from order_items oi where oi.order_id = "orders"."id" order by oi.title limit 1
   )`;
+  const deliveryAt = sql<Date | null>`(
+    select e.happens_at from shipment_events e
+    join shipments s on s.id = e.shipment_id
+    where s.order_id = "orders"."id" and e.type = 'delivered'
+    limit 1
+  )`.mapWith((value: string | null) => (value ? new Date(value) : null)); // the driver hands times over as text
+  // The dearest three books first: usually the ones worth recognising.
+  const covers = sql<OrderCover[]>`(
+    select coalesce(json_agg(c), '[]'::json) from (
+      select oi.book_id as "id", oi.title, b.cover_url as "coverUrl", b.isbn, b.authors[1] as "author"
+      from order_items oi left join books b on b.id = oi.book_id
+      where oi.order_id = "orders"."id"
+      order by oi.unit_price_cents desc, oi.title
+      limit 3
+    ) c
+  )`;
+  const returnSummary = sql<ReturnSummary>`(
+    select json_build_object(
+      'count', count(*),
+      'open', count(*) filter (where r.refund_status is null or r.refund_status not in ('succeeded', 'failed', 'canceled')),
+      'problem', count(*) filter (where r.refund_status in ('failed', 'canceled')),
+      'refundedCents', coalesce(sum(r.refund_cents) filter (where r.refund_status = 'succeeded'), 0),
+      'returnedQuantity', coalesce((select sum(ri.quantity) from return_items ri join returns r2 on r2.id = ri.return_id where r2.order_id = "orders"."id"), 0)
+    )
+    from returns r where r.order_id = "orders"."id"
+  )`;
 
   return db
-    .select({ id: orders.id, paidAt: orders.paidAt, totalCents: orders.totalCents, latestEvent, itemCount, firstTitle })
+    .select({ id: orders.id, paidAt: orders.paidAt, totalCents: orders.totalCents, latestEvent, itemCount, firstTitle, deliveryAt, covers, returns: returnSummary })
     .from(orders)
     .where(which)
     .orderBy(desc(orders.paidAt));
 }
+
+export type OrderCover = { id: string; title: string; coverUrl: string | null; isbn: string | null; author: string | null };
+export type OrderListRow = Awaited<ReturnType<typeof listOrders>>[number];

@@ -24,10 +24,11 @@ type Props = {
   title: string;
   onBack?: () => void; // shows the back arrow
   busy?: boolean;
+  className?: string; // a fixed height, say, for a pop-up whose content changes while it is open
   children: React.ReactNode;
 };
 
-export function Modal({ open, onClose, title, onBack, busy = false, children }: Props) {
+export function Modal({ open, onClose, title, onBack, busy = false, className = "", children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -43,7 +44,7 @@ export function Modal({ open, onClose, title, onBack, busy = false, children }: 
   return (
     <dialog
       ref={dialog}
-      className="modal"
+      className={`modal ${className}`}
       aria-labelledby={titleId}
       onClose={() => open && onClose()}
       onCancel={(event) => busy && event.preventDefault()}
@@ -73,9 +74,10 @@ export function ModalBody({ children, className = "" }: { children: React.ReactN
   return <div className={`space-y-4 px-5 py-5 sm:px-7 ${className}`}>{children}</div>;
 }
 
+// mt-auto: in a pop-up taller than its content, the buttons still sit at the very bottom.
 export function ModalFooter({ children, note }: { children: React.ReactNode; note?: React.ReactNode }) {
   return (
-    <div className="sticky bottom-0 border-t border-line bg-paper px-5 py-4 sm:px-7">
+    <div className="sticky bottom-0 mt-auto border-t border-line bg-paper px-5 py-4 sm:px-7">
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">{children}</div>
       {note && <p className="mt-3 text-sm text-muted sm:text-right">{note}</p>}
     </div>

@@ -6,7 +6,7 @@ import { AccountPanel, AddButton } from "@/components/account-panel";
 import { type AddressFieldValues, AddressFields } from "@/components/address-fields";
 import { Modal, ModalBody, ModalFooter } from "@/components/modal";
 
-// The address book on the account page: the first two addresses (the default first), "See all"
+// The address book on the account page: one address (the default, when there is one), "See all"
 // for the rest, and everything else in ONE pop-up whose steps follow each other: the whole list,
 // then changing or deleting one of them, with the arrow at the top left going back to the list.
 
@@ -20,7 +20,7 @@ type Step =
   | { step: "edit"; address: SavedAddress; fromList: boolean }
   | { step: "delete"; address: SavedAddress; fromList: boolean };
 
-const SHOWN = 2;
+const SHOWN = 1; // on the page itself; the others are one click away, under "See all"
 
 export function AddressBook({ addresses, max, defaultCountry, className }: Props) {
   const [view, setView] = useState<Step | null>(null);

@@ -38,14 +38,14 @@ export function ShelfBook({ book }: { book: BookCard }) {
 }
 
 export function GridBook({ book }: { book: BookCard }) {
-  const buyable = book.availability !== "out_of_stock";
   return (
     // The whole card opens the book's page: the title's link is stretched over the card (its ::after
     // covers it), so there is one link for the keyboard and one big target for a mouse or a thumb.
     <article className="group relative flex w-full min-w-0 flex-col">
       <div className="relative transition-transform duration-200 group-hover:-translate-y-1">
         <Sticker book={book} />
-        <BookCover id={book.id} title={book.title} author={book.authors[0]} src={book.coverUrl} className={buyable ? "" : "opacity-60"} />
+        {/* Always the cover as it is: a book that is out of stock says so in words under its price. */}
+        <BookCover id={book.id} title={book.title} author={book.authors[0]} src={book.coverUrl} isbn={book.isbn} />
         {book.bestseller && <span className="absolute bottom-2 left-0 rounded-r-sm bg-ink px-2 py-0.5 text-xs font-semibold text-white">Bestseller</span>}
       </div>
       <p className="mt-3 line-clamp-2 font-serif leading-snug font-semibold group-hover:underline">

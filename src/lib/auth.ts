@@ -71,14 +71,18 @@ export const auth = betterAuth({
     },
   },
 
-  // Sign in with Google: Google proves who you are and tells us your name and (already verified) email.
-  // We never see or store a Google password.
+  // Sign in with Google: Google proves who you are and tells us your name and email. We never see or
+  // store a Google password. The first time, the account is made at once and you are signed in: no
+  // email to confirm, because Google has already confirmed that the address is yours (it says so
+  // with every sign-in). Only an address Google itself reports as unconfirmed gets our confirmation
+  // email first, exactly like an account made with a password (requireEmailVerification below).
   socialProviders: googleSignInEnabled
     ? {
         google: {
           clientId: googleClientId!,
           clientSecret: googleClientSecret!,
           prompt: "select_account", // always let people pick which Google account to use
+          requireEmailVerification: true, // only matters when Google says the address isn't confirmed
         },
       }
     : {},

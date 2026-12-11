@@ -33,7 +33,10 @@ export const SORTS = [
 export type Sort = (typeof SORTS)[number]["value"];
 
 export const PER_PAGE_CHOICES = [24, 48, 96] as const;
-const MAX_PAGE = 400;
+// A page number typed into the address is capped (?page=99999 asks nothing silly of the database),
+// and the page links never offer a page past the cap. 2,000 pages of 24 is more than the whole
+// catalogue, so every book can be reached page by page, out-of-stock ones at the end included.
+const MAX_PAGE = 2000;
 const MAX_VALUES_PER_FILTER = 12;
 const FOUND_PER_FILTER = 8; // values per group that the search box in the filters shows
 
@@ -394,7 +397,7 @@ export async function getListing(scope: Scope, query: ListingQuery): Promise<Lis
     }),
     total,
     page: query.page,
-    pageCount: Math.ceil(total / query.perPage),
+    pageCount: Math.min(Math.ceil(total / query.perPage), MAX_PAGE),
     perPage: query.perPage,
     sort,
     applied,

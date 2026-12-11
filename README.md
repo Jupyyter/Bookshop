@@ -1,9 +1,9 @@
 # Endleaf, an online bookshop
 
-A bookshop with about 40,900 books, delivered to more than 200 countries: a home page of shelves,
-categories, search with suggestions and filters, cart, checkout with an order review, card payments
-through Stripe, orders with tracking on a map, returns and refunds, and an account page with orders,
-addresses, saved cards and returns.
+A bookshop with about 40,900 books, delivered to more than 200 countries: a home page with a book
+of the week and shelves, categories, search with suggestions and filters, cart, checkout with an
+order review, card payments through Stripe, orders tracked step by step on real working days,
+returns and refunds, and an account page with orders (returns included), addresses and saved cards.
 
 Built with Next.js 16 (App Router), React 19, Tailwind CSS 4, Drizzle ORM on PostgreSQL, Better Auth
 and Stripe Checkout.
@@ -23,16 +23,18 @@ directly, so it goes straight into the project folder; your `.env.local` is not 
 
 ```powershell
 cd C:\bookshop   # your project folder
-# Files the new version no longer has: left behind, they would stop `npm run build`.
-# (The account's addresses, cards and returns are sections of the account page now.)
+# Files the new version no longer has: left behind, some would stop `npm run build`.
+# (The account's addresses and cards are sections of the account page now, returns are part of
+# their order, and the tracking map is gone.)
 Remove-Item -Recurse -Force src\app\account\addresses, src\app\account\cards -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force -LiteralPath "src\app\help\[topic]" -ErrorAction SilentlyContinue
 Remove-Item -Force src\app\account\returns\page.tsx, src\components\address-form.tsx, src\components\account-buttons.tsx -ErrorAction SilentlyContinue
 Remove-Item -Force src\lib\openlibrary.ts, src\components\checkout-button.tsx, src\components\category-menu.tsx, src\app\favicon.ico -ErrorAction SilentlyContinue
+Remove-Item -Force src\components\tracking-map.tsx, src\lib\geocode.ts, scripts\copy-map-worker.mjs, public\maplibre-gl-worker.mjs -ErrorAction SilentlyContinue
 Expand-Archive -Path "$HOME\Downloads\bookshop-update.zip" -DestinationPath (Get-Location).Path -Force
 Select-String -Path package.json -Pattern "scripts/dev.mjs"   # must print a line; if it prints nothing, the files didn't land here
 
-npm install              # adds Stripe's card form for the account page
+npm install              # brings node_modules in line with package.json (the map library is gone)
 docker compose up -d     # PostgreSQL on port 15432 and Mailpit (the test inbox) on port 8025
 npm run db:migrate       # creates and updates the tables
 npm run db:seed          # downloads the book data (74 MB and 39 MB, once), then fills the catalogue in about 15 seconds
@@ -54,11 +56,13 @@ Good to know:
   and put the `whsec_…` it prints in `.env.local`. Without it orders are still created, because
   the thank-you page confirms the payment with Stripe as well. On a real server the webhook is
   required: it is what creates the order when a buyer pays and closes the tab.
-- **Deliveries happen in minutes, not days** (this is a demo shop): a delivery that would take two
-  days arrives in about two minutes, and you can watch the parcel move on the order's map; returns
-  and refunds are just as quick. At this speed the parcel keeps moving, with short stops at the
-  warehouse and the hubs instead of the real overnight waits. Every date and duration on the site
-  follows the same speed. For real time, set `DELIVERY_SPEEDUP=1` in `.env.local` and restart.
+- **Deliveries take working days, like a real shop's.** An order paid by 14:00 (16:00 for express,
+  Bucharest time) leaves the warehouse that evening, later ones the next working day; parcels travel
+  at night, wait at the hubs over the weekend, and the van delivers between 10:00 and 17:00 on a
+  working day: two to three working days at home, longer abroad (`src/lib/courier.ts`). Returns and
+  refunds follow the same calendar. To try a whole order, return and refund in minutes, set
+  `DELIVERY_SPEEDUP=1800` in `.env.local` and restart, or run `npm run orders:hurry` to speed up the
+  orders already under way.
 - **The shop's clock** (`src/lib/clock.ts`, started by `src/instrumentation.ts`) emails buyers when
   their parcel arrives and sends the refunds that are due, every few seconds, whether or not anyone
   has a page open. It runs inside `npm run dev` and `npm start`; on a host that only runs the app
@@ -99,8 +103,8 @@ What helps, most useful first:
   background (the list is at the top of `scripts/dev.mjs`) and prints *Warm-up done* when they are
   ready. `npm run dev:plain` starts the server without that.
 - **Category and search pages do less.** The numbers next to the filters are counted only when you
-  open the Filters pop-up, not on every page load; that was most of the 3 to 9 seconds on a big
-  category.
+  reach for the Filters button (pointing at it is enough, so the pop-up opens complete), not on
+  every page load; that was most of the 3 to 9 seconds on a big category.
 - **To click around without editing**, use the production version: `npm run build`, then
   `npm start`. Every page is instant there.
 
@@ -108,7 +112,9 @@ What helps, most useful first:
 
 | Where | What |
 | --- | --- |
-| `src/app/globals.css` | The one theme: colours, fonts, buttons, form fields, the shelf. Every page is built from these. |
+| `src/app/globals.css` | The one theme: colours, fonts, buttons, form fields, the shelf, the endpapers and the bookplate. Every page is built from these. |
+| `public/endpaper.webp` | The shop's marbled endpaper (a tile that repeats sideways), behind the home page's book of the week, the sign-in page and the footer. It was drawn by a simulation of paper marbling (drops of ink, then combs), in the shop's colours. |
+| `src/components/drag-scroller.tsx` | Rows of books that scroll sideways: drag them with the mouse, or use the arrows at their ends. |
 | `src/lib/site.ts` | The shop's name, the warehouse's country, the customer service contacts. |
 | `src/lib/countries.ts`, `src/lib/pricing.ts` | Where the shop delivers, how each country writes an address, and what delivery costs and how long it takes in each zone. |
 | `scripts/seed-books.mjs` | Builds the catalogue from the dataset: cleaning, categories, prices, stock. |
@@ -123,7 +129,7 @@ What helps, most useful first:
 | `src/app/page.tsx` | The home page. Its sections are listed at the top of the file. |
 | `src/app/checkout/`, `src/components/checkout-form.tsx` | The checkout and the "Check your order" pop-up. |
 | `src/app/actions/checkout.ts`, `src/lib/orders.ts` | Opening the payment page; turning a payment into an order. |
-| `src/lib/courier.ts` | The delivery timetables and the route on the map, at home, across Europe and by air. |
+| `src/lib/courier.ts`, `src/lib/working-days.ts` | The delivery planner: the working days, collection times and the route through the hubs, at home, across Europe and by air. |
 | `src/emails/` | The emails. |
 
 ### An order exists only once it is paid
@@ -189,17 +195,8 @@ from the title, and leaves out drawing guides, art books and adult titles; the s
 volumes the first list doesn't have (about 600; One Piece goes from 2 books to 50). Its repository
 states no licence, so treat it like the first: fine for study and a portfolio, not for a real shop.
 
-The countries the shop delivers to and the towns it can put on the tracking map come from
-[Natural Earth](https://www.naturalearthdata.com), which is in the public domain.
-
-**The tracking map** starts at the warehouse and ends at the door of the delivery address. When an
-order is paid, the address is looked up on OpenStreetMap's free search service
-([Nominatim](https://nominatim.org), at most one question a second, which one per order keeps); if
-it can't find the street, the town is used. In the browser, the roads between the stops come from
-the free [OSRM](https://project-osrm.org) route planner, and the parcel moves along them as the
-delivery's timetable passes. Both are free public services meant for light use: fine for a
-portfolio, but a shop with real traffic would run its own or pay for one. Set `GEOCODING=off` in
-`.env.local` to skip the address search.
+The countries the shop delivers to and the towns the delivery planner routes parcels through come
+from [Natural Earth](https://www.naturalearthdata.com), which is in the public domain.
 
 Of the 52,478 rows the seed keeps about 40,300, and adds the manga volumes: printed books only (no
 e-books or audiobooks), no duplicates, no adult-only titles, and nothing without a usable genre. Ratings are Goodreads ratings
@@ -220,7 +217,7 @@ place, so carts, wishlists and orders keep working. Stock goes back to its start
 | `npm run lint` | Check the code with ESLint |
 | `npm run db:migrate` | Apply the database migrations in `drizzle/` |
 | `npm run db:seed` | Fill or refresh the catalogue |
-| `npm run orders:hurry` | Replan orders and returns still under way at the demo speed (for ones placed before it) |
+| `npm run orders:hurry` | For trying the shop out: make the orders and returns still under way happen 1800 times sooner |
 | `npm run db:covers` | Check which image server has the covers and point the catalogue at it |
 | `npm run db:generate` | After editing `src/db/schema.ts`: write the migration for the change |
 | `node scripts/check-email.mjs you@example.com` | Check the email settings and send a test email |

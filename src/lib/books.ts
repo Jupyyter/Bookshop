@@ -165,6 +165,39 @@ export async function findCategory(slug: string) {
 
 // ---------- shelves ----------
 
+// The fewest books a shelf is drawn with. A row has room for about eight covers on a wide screen:
+// with fewer than six it is mostly empty board, so it isn't shown at all.
+export const MIN_SHELF_BOOKS = 6;
+
+// "Rurouni Kenshin" and "Rurouni Kenshin: Meiji Swordsman Romantic Story - VIZBIG Edition" are the
+// same story: the catalogue spells some editions' series out in full. Two names belong to the same
+// series when one, simplified, starts with the other (as whole words).
+const seriesKey = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/^the\s+/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+export function sameSeries(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const [x, y] = [seriesKey(a), seriesKey(b)];
+  if (!x || !y) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return long === short || long.startsWith(`${short} `);
+}
+
+// A book of this series, even when its own series field is empty or spelled differently: its
+// series matches, or its title starts with the series' name ("Rurouni Kenshin, Vol. 1 #1-3").
+export function belongsToSeries(book: Pick<BookCard, "series" | "title">, series: string): boolean {
+  if (sameSeries(book.series, series)) return true;
+  const title = seriesKey(book.title);
+  const name = seriesKey(series);
+  return name.length > 0 && (title === name || title.startsWith(`${name} `));
+}
+
 // The books for one shelf: the most read ones that can be bought right now, at most one per series
 // and two per author (otherwise the fantasy shelf would be seven Harry Potters), skipping the books
 // already shown on a shelf higher up the same page.

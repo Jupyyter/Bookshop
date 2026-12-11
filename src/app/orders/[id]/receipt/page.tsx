@@ -57,8 +57,10 @@ async function Receipt({ params }: Pick<Props, "params">) {
   const total = order.totalCents ?? order.subtotalCents;
   const address = order.shippingAddress;
 
+  // Centred on the page, with the links above it lined up with its edges. Printed, it takes the
+  // whole width of the paper.
   return (
-    <>
+    <div className="mx-auto max-w-4xl print:max-w-none">
       <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
         <Link href={`/orders/${order.id}`} className="link">
           Back to order {orderNumber(order.id)}
@@ -66,7 +68,7 @@ async function Receipt({ params }: Pick<Props, "params">) {
         <PrintButton />
       </div>
 
-      <div className="panel mt-6 max-w-4xl sm:p-9 print:mt-0 print:max-w-none print:border-0 print:p-0">
+      <div className="panel mt-6 sm:p-9 print:mt-0 print:border-0 print:p-0">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b-[3px] border-ink pb-6">
           <Logo />
           <div className="text-right text-[0.9375rem]">
@@ -136,7 +138,7 @@ async function Receipt({ params }: Pick<Props, "params">) {
           </a>
         </p>
       )}
-    </>
+    </div>
   );
 }
 

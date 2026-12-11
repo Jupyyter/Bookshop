@@ -5,7 +5,9 @@ import { updateQuantity } from "@/app/actions/cart";
 import { saveForLater } from "@/app/actions/wishlist";
 import { BookCover } from "@/components/book-cover";
 import { LockIcon } from "@/components/icons";
-import { AVAILABILITY_LABEL, authorLine, bookPath } from "@/lib/books";
+import { Shelf } from "@/components/shelf";
+import { AVAILABILITY_LABEL, authorLine, bookPath, pickForShelf } from "@/lib/books";
+import { getCollectionShelf, getCollectionStats } from "@/lib/collections";
 import { readCartLines } from "@/lib/cart";
 import { countryName, deliveryZoneOf } from "@/lib/countries";
 import { DELIVERY, formatPrice, shippingCentsFor } from "@/lib/pricing";
@@ -42,6 +44,9 @@ async function CartContents() {
             See the deals
           </Link>
         </p>
+        <div className="mt-14">
+          <EmptyCartDeals />
+        </div>
       </div>
     );
   }
@@ -124,7 +129,7 @@ async function CartContents() {
         ))}
       </ul>
 
-      <aside className="panel lg:sticky lg:top-6" aria-label="Summary">
+      <aside className="panel lg:sticky lg:top-[calc(var(--header-bar)+1.5rem)]" aria-label="Summary">
         <h2 className="section-title">Summary</h2>
         <dl className="mt-4 space-y-1.5 text-[0.9375rem]">
           <div className="flex justify-between text-ink-soft">
@@ -169,4 +174,10 @@ async function CartContents() {
       </aside>
     </div>
   );
+}
+
+// Under an empty cart: today's deals on a shelf, so the page offers something to start with.
+async function EmptyCartDeals() {
+  const [deals, stats] = await Promise.all([getCollectionShelf("deals", 60), getCollectionStats()]);
+  return <Shelf title={`Deals: up to ${stats.maxDiscount}% off`} books={pickForShelf(deals, 14, new Set())} href="/c/deals" hrefLabel="See all deals" />;
 }

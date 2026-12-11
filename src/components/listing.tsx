@@ -74,35 +74,39 @@ export async function Listing({ scope, searchParams, basePath, keep = {}, emptyH
       )}
       {listing.loose && <p className="notice mb-5">No book has all of those words, so here are the books that match some of them.</p>}
 
-      <div>
-        <div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line pb-4">
-            <p className="mr-auto text-[0.9375rem] text-ink-soft" role="status">
-              <strong className="text-ink">{whole.format(listing.total)}</strong> {listing.total === 1 ? "book" : "books"}
-              {listing.pageCount > 1 && `, page ${listing.page} of ${whole.format(listing.pageCount)}`}
-            </p>
-            <FiltersButton
-              scope={scope}
-              basePath={basePath}
-              keep={keep}
-              sort={query.sort}
-              perPage={query.perPage === PER_PAGE_CHOICES[0] ? "" : String(query.perPage)}
-              applied={listing.applied}
-            />
-            <SelectNav
-              label="Sort by"
-              value={listing.sort}
-              options={sortChoices.map((choice) => ({ value: choice.value, label: choice.label, href: href({ sort: choice.value, page: 1 }) }))}
-            />
-            <SelectNav
-              label="Per page"
-              value={String(listing.perPage)}
-              options={PER_PAGE_CHOICES.map((size) => ({ value: String(size), label: String(size), href: href({ perPage: size, page: 1 }) }))}
-            />
-          </div>
+      {/* The controls and the filters in use form one block, closed off by a line; the books start
+          under it. A chosen filter is a tag with an ×, which is a plain link to the same list
+          without it. */}
+      <div className="border-b border-line pb-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <p className="mr-auto text-[0.9375rem] text-ink-soft" role="status">
+            <strong className="text-ink">{whole.format(listing.total)}</strong> {listing.total === 1 ? "book" : "books"}
+            {listing.pageCount > 1 && `, page ${listing.page} of ${whole.format(listing.pageCount)}`}
+          </p>
+          <FiltersButton
+            scope={scope}
+            basePath={basePath}
+            keep={keep}
+            sort={query.sort}
+            perPage={query.perPage === PER_PAGE_CHOICES[0] ? "" : String(query.perPage)}
+            applied={listing.applied}
+          />
+          <SelectNav
+            label="Sort by"
+            value={listing.sort}
+            options={sortChoices.map((choice) => ({ value: choice.value, label: choice.label, href: href({ sort: choice.value, page: 1 }) }))}
+          />
+          <SelectNav
+            label="Per page"
+            value={String(listing.perPage)}
+            options={PER_PAGE_CHOICES.map((size) => ({ value: String(size), label: String(size), href: href({ perPage: size, page: 1 }) }))}
+          />
+        </div>
 
-          {listing.applied.length > 0 && (
-            <ul className="mt-4 flex flex-wrap items-center gap-2" aria-label="Filters in use">
+        {listing.applied.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-dashed border-line pt-3">
+            <span className="text-sm font-semibold text-ink-soft">Filtered by</span>
+            <ul className="flex flex-wrap items-center gap-2" aria-label="Filters in use">
               {listing.applied.map((filter) => (
                 <li key={`${filter.key}=${filter.value}`}>
                   <Link href={without(filter.key, filter.value)} prefetch={false} rel="nofollow" className="filter-tag" aria-label={`Remove the filter ${filter.facet}: ${filter.label}`}>
@@ -114,44 +118,42 @@ export async function Listing({ scope, searchParams, basePath, keep = {}, emptyH
                   </Link>
                 </li>
               ))}
-              {listing.applied.length > 1 && (
-                <li>
-                  <Link href={clearAll} prefetch={false} rel="nofollow" className="btn-text ml-1">
-                    Clear all
-                  </Link>
-                </li>
-              )}
             </ul>
-          )}
-
-          {listing.total === 0 ? (
-            <p className="notice mt-6">
-              No books match all of these filters together.{" "}
-              <Link href={clearAll} className="link font-semibold">
-                Clear the filters
-              </Link>{" "}
-              or untick one of them.
-            </p>
-          ) : listing.books.length === 0 ? (
-            <p className="notice mt-6">
-              There is no page {listing.page}.{" "}
-              <Link href={href({ page: 1 })} className="link font-semibold">
-                Back to the first page
+            {listing.applied.length > 1 && (
+              <Link href={clearAll} prefetch={false} rel="nofollow" className="btn-text">
+                Clear all
               </Link>
-            </p>
-          ) : (
-            <ul className="mt-6 grid grid-cols-2 gap-x-5 gap-y-10 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-              {listing.books.map((book) => (
-                <li key={book.id} className="flex">
-                  <GridBook book={book} />
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <Pagination page={listing.page} pageCount={listing.pageCount} href={(page) => href({ page })} />
-        </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {listing.total === 0 ? (
+        <p className="notice mt-6">
+          No books match all of these filters together.{" "}
+          <Link href={clearAll} className="link font-semibold">
+            Clear the filters
+          </Link>{" "}
+          or untick one of them.
+        </p>
+      ) : listing.books.length === 0 ? (
+        <p className="notice mt-6">
+          There is no page {listing.page}.{" "}
+          <Link href={href({ page: 1 })} className="link font-semibold">
+            Back to the first page
+          </Link>
+        </p>
+      ) : (
+        <ul className="mt-8 grid grid-cols-2 gap-x-5 gap-y-10 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {listing.books.map((book) => (
+            <li key={book.id} className="flex">
+              <GridBook book={book} />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Pagination page={listing.page} pageCount={listing.pageCount} href={(page) => href({ page })} />
     </div>
   );
 }

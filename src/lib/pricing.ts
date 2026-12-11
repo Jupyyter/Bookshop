@@ -25,13 +25,15 @@ export const SHIPPING_LABEL: Record<ShippingMethod, string> = {
 type Rate = { cents: number; freeFromCents: number | null; days: [number, number] };
 
 // What delivery costs and how long it takes, by zone (lib/countries.ts says which country is in
-// which). The delivery planner (lib/courier.ts) follows the same days, so what the checkout
-// promises is what the tracking page shows. Days count from payment, for books in stock.
+// which). The days are working days (Monday to Friday), counted from payment, for books in stock:
+// the first number when the order is paid before the day's last collection, the second when it
+// leaves the next day or has further to go. The delivery planner (lib/courier.ts) keeps to the same
+// days, so what the checkout promises is what the tracking page shows.
 export const DELIVERY: Record<DeliveryZone, { name: string; standard: Rate; express: Rate }> = {
   home: {
     name: countryName(SHOP_COUNTRY),
     standard: { cents: 499, freeFromCents: 5000, days: [2, 3] },
-    express: { cents: 999, freeFromCents: null, days: [1, 1] },
+    express: { cents: 999, freeFromCents: null, days: [1, 2] },
   },
   europe: {
     name: "Rest of Europe",
@@ -48,16 +50,16 @@ export const DELIVERY: Record<DeliveryZone, { name: string; standard: Rate; expr
 // The lowest amount anywhere from which standard delivery is free (for "free delivery from …").
 export const FREE_DELIVERY_FROM_CENTS = DELIVERY.europe.standard.freeFromCents!;
 
-// "2 to 3 days", "the next day"; at the demo speed "2 to 4 minutes" (see lib/speed.ts).
+// "2 to 3 working days", "1 to 2 working days"; sped up, "2 to 4 minutes" (see lib/speed.ts).
 export function deliveryTime(zone: DeliveryZone, method: ShippingMethod): string {
   const [from, to] = DELIVERY[zone][method].days;
-  return duration(from * 24, to * 24);
+  return duration(from, to);
 }
 
 // Books we order from the publisher only when someone buys them need this long before packing.
 export const SUPPLIER_EXTRA_DAYS = 3;
-// The same, in words: "3 days", or "2 minutes" at the demo speed.
-export const SUPPLIER_WAIT = duration(SUPPLIER_EXTRA_DAYS * 24);
+// The same, in words: "3 working days" (or minutes, sped up).
+export const SUPPLIER_WAIT = duration(SUPPLIER_EXTRA_DAYS);
 
 export function shippingCentsFor(method: ShippingMethod, subtotalCents: number, country: string | null | undefined): number {
   const rate = DELIVERY[deliveryZoneOf(country)][method];

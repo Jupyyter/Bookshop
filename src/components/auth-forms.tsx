@@ -278,26 +278,3 @@ export function GoogleButton({ next }: { next: string }) {
     </form>
   );
 }
-
-// On the account page: add Google as a second way into an existing account.
-export function ConnectGoogleButton() {
-  const [state, action, pending] = useActionState<FormState>(async () => {
-    const { error } = await authClient.linkSocial({
-      provider: "google",
-      callbackURL: "/account",
-      errorCallbackURL: "/account",
-    });
-    if (error) return { error: describe(error) };
-    return null;
-  }, null);
-
-  return (
-    <form action={action}>
-      <button type="submit" disabled={pending} className="btn btn-secondary gap-3">
-        <GoogleLogo />
-        {pending ? "Opening Google…" : "Connect Google"}
-      </button>
-      <ErrorMessage state={state} />
-    </form>
-  );
-}

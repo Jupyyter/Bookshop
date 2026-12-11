@@ -2,34 +2,35 @@ import { randomInt } from "node:crypto";
 import type Stripe from "stripe";
 import type { ShipmentEventType, ShippingMethod } from "@/db/schema";
 import { countryName, crossesCustoms, type DeliveryZone, deliveryZoneOf, findCountry } from "@/lib/countries";
-import { SUPPLIER_EXTRA_DAYS } from "@/lib/pricing";
+import { DELIVERY, SUPPLIER_EXTRA_DAYS } from "@/lib/pricing";
 import { distanceKm, findPlace, type Place } from "@/lib/romania";
-import { DELIVERY_SERVICE, SHOP_COUNTRY, WAREHOUSE_NAME } from "@/lib/site";
-import { DEMO_SPEED, timetableMs } from "@/lib/speed";
+import { DELIVERY_SERVICE, SHOP_COUNTRY, SHOP_TIME_ZONE, WAREHOUSE_NAME } from "@/lib/site";
+import { SPEEDUP } from "@/lib/speed";
+import { addWorkingDays, type Clock, dayOf, hourOf, isWorkingDay, longitudeClock, momentAt, previousWorkingDay, zoneClock } from "@/lib/working-days";
 import worldPlaces from "@/lib/world-places.json";
 
 // The shop's own delivery service. When an order is paid, the whole trip is planned at once, with a
-// time for every step: packed at the warehouse, sorted in Bucharest, sent on towards the buyer,
-// out for delivery, delivered. The order page shows the steps whose time has already passed.
+// time for every step: packed at the warehouse, collected, sorted in Bucharest, sent on towards the
+// buyer, out for delivery, delivered. The order page shows the steps whose time has already passed.
 //
-// The timetable below is a real one, the same days the checkout promises (DELIVERY in
-// lib/pricing.ts): inside the shop's own country two to three days, or the next day by express;
-// longer for the rest of Europe and the world. This being a demo shop, it runs much faster: two days
-// pass in about two minutes (DELIVERY_SPEEDUP, see lib/speed.ts). At that speed the parcel also
-// keeps moving instead of waiting overnight at each hub (see keepMoving below).
+// The plan keeps to a courier's real working week, in working days (Monday to Friday):
+//   - The warehouse packs during the day. An order paid before the day's last collection (14:00,
+//     or 16:00 for express, Bucharest time) leaves that same evening; later, or at the weekend, it
+//     leaves the next working day. Books ordered from the publisher add SUPPLIER_EXTRA_DAYS.
+//   - Parcels travel at night, between hubs, and wait at a hub over the weekend.
+//   - The van goes out in the morning and delivers between 10:00 and 17:00, the buyer's time, on a
+//     working day: never at 3 in the morning or on a Sunday.
+// How many working days the trip takes is in DELIVERY (lib/pricing.ts), the same days the checkout
+// and the help page promise.
+//
+// For trying the shop out, DELIVERY_SPEEDUP (lib/speed.ts) squeezes the same plan into minutes.
 
 export const CARRIER_NAME = DELIVERY_SERVICE;
-
-// "This many hours after `start`", at the shop's pace (a demo: minutes instead of days, see lib/speed.ts).
-export function hoursAfter(start: Date, hours: number): Date {
-  return new Date(start.getTime() + timetableMs(hours));
-}
 
 const WAREHOUSE: Place = { name: WAREHOUSE_NAME, lat: 44.4497, lng: 25.9815 };
 const AIRPORT: Place = { name: "Bucharest airport, cargo terminal", lat: 44.5711, lng: 26.085 };
 
-// One sorting hub per region, on the edge of its city like real ones (so the last stretch to
-// the buyer shows on the map). Every parcel goes through Bucharest, then the hub nearest the buyer.
+// One sorting hub per region. Every parcel goes through Bucharest, then the hub nearest the buyer.
 const BUCHAREST_HUB: Place = { name: "Bucharest sorting hub", lat: 44.49, lng: 26.2 };
 const HUBS: Place[] = [
   BUCHAREST_HUB,
@@ -41,28 +42,41 @@ const HUBS: Place[] = [
   { name: "Constanța hub", lat: 44.23, lng: 28.56 },
 ];
 
-// Hours after payment for each step, by zone and method. (Books we order from the publisher add
-// days before "packed".) "Arrived" is the main hub of the buyer's country (or region, at home);
-// "depot" the one in the buyer's own town, when that is somewhere else.
-type Timetable = { packed: number; pickedUp: number; hub: number; leftHub: number; arrived: number; customs: number; depot: number; outForDelivery: number; delivered: number };
-const TIMETABLE: Record<DeliveryZone, Record<ShippingMethod, Timetable>> = {
-  home: {
-    standard: { packed: 20, pickedUp: 24, hub: 28, leftHub: 34, arrived: 44, customs: 44, depot: 44, outForDelivery: 54, delivered: 60 },
-    express: { packed: 3, pickedUp: 5, hub: 7, leftHub: 9, arrived: 17, customs: 17, depot: 17, outForDelivery: 20, delivered: 24 },
-  },
-  europe: {
-    standard: { packed: 20, pickedUp: 24, hub: 28, leftHub: 34, arrived: 66, customs: 72, depot: 80, outForDelivery: 90, delivered: 96 },
-    express: { packed: 3, pickedUp: 5, hub: 7, leftHub: 9, arrived: 20, customs: 23, depot: 26, outForDelivery: 31, delivered: 36 },
-  },
-  world: {
-    standard: { packed: 20, pickedUp: 24, hub: 28, leftHub: 48, arrived: 120, customs: 140, depot: 160, outForDelivery: 182, delivered: 192 },
-    express: { packed: 3, pickedUp: 5, hub: 7, leftHub: 12, arrived: 44, customs: 56, depot: 70, outForDelivery: 88, delivered: 96 },
-  },
-};
+// The warehouse's clock: Bucharest, summer time included.
+const WAREHOUSE_CLOCK = zoneClock(SHOP_TIME_ZONE);
+const LAST_COLLECTION: Record<ShippingMethod, number> = { standard: 14, express: 16 };
 
-// When a parcel ordered now would arrive: what the checkout shows before anything is paid.
+// ---------- how long the trip takes ----------
+
+// Working days from leaving the warehouse to the door. The first number of each range in DELIVERY
+// is the fastest case. Within Europe, a standard parcel that crosses a customs border (outside the
+// European Union) spends a day there; the rest of the world takes a day more for every few thousand
+// kilometres. Leaving the next day (paid after the last collection) adds one more, which is why the
+// promise is a range.
+function transitDays(zone: DeliveryZone, method: ShippingMethod, country: string | null | undefined, destination: Place | null): number {
+  const fastest = DELIVERY[zone][method].days[0];
+  if (zone === "home") return fastest;
+  if (zone === "europe") return fastest + (method === "standard" && crossesCustoms(country) ? 1 : 0);
+  // The rest of the world: no destination known yet (the checkout's estimate) counts as the farthest.
+  const km = destination ? distanceKm(WAREHOUSE, destination) : Infinity;
+  const far = method === "standard" ? (km < 4000 ? 0 : km < 8000 ? 1 : km < 12000 ? 2 : 3) : km < 7000 ? 0 : 1;
+  return fastest + far;
+}
+
+// The working day the parcel leaves the warehouse.
+function dispatchDay(paidAt: Date, method: ShippingMethod, waitsForSupplier: boolean): number {
+  const today = dayOf(paidAt, WAREHOUSE_CLOCK);
+  const inTime = isWorkingDay(today) && hourOf(paidAt, WAREHOUSE_CLOCK) < LAST_COLLECTION[method];
+  const first = inTime ? today : addWorkingDays(today + 1, 0);
+  return waitsForSupplier ? addWorkingDays(first, SUPPLIER_EXTRA_DAYS) : first;
+}
+
+// When a parcel paid now would arrive: what the checkout promises before anything is paid. It
+// knows only the zone, so it takes the slowest country of the zone: the parcel never comes later.
 export function estimatedArrival(zone: DeliveryZone, method: ShippingMethod, waitsForSupplier: boolean, from = new Date()): Date {
-  return hoursAfter(from, TIMETABLE[zone][method].delivered + (waitsForSupplier ? SUPPLIER_EXTRA_DAYS * 24 : 0));
+  const worstCountry = zone === "home" ? SHOP_COUNTRY : "CH"; // outside the EU: a day at customs
+  const day = addWorkingDays(dispatchDay(from, method, waitsForSupplier), transitDays(zone, method, worstCountry, null));
+  return demoSpeed(from, momentAt(day, 12, WAREHOUSE_CLOCK));
 }
 
 // ---------- where the parcel goes ----------
@@ -74,15 +88,15 @@ const PLACES = worldPlaces as unknown as WorldPlaces;
 const simplify = (text: string) =>
   text
     .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/[’'`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-// The buyer's town on the map. In the shop's own country, every county seat is known; elsewhere,
-// about 7,000 towns and cities of the world (Natural Earth). A town that isn't on the list is shown
-// at its country's capital, so for small places the map is approximate.
+// The buyer's town: which regional hub or local depot serves it, and roughly what time it is there.
+// In the shop's own country every county seat is known; elsewhere about 7,000 towns and cities of the
+// world (Natural Earth). A town that isn't on the list counts as its country's capital.
 export function findDestination(address: Pick<Stripe.Address, "city" | "state" | "country">): Place {
   const code = (address.country ?? SHOP_COUNTRY).toUpperCase();
   if (code === SHOP_COUNTRY) return findPlace(address.city, address.state);
@@ -105,119 +119,129 @@ export type PlannedEvent = {
   happensAt: Date;
 };
 
-// `door`: the address's own position, when the map search found it (lib/geocode.ts). Without it the
-// parcel ends at the town.
-export function planShipment(
-  address: Pick<Stripe.Address, "city" | "state" | "country">,
-  paidAt: Date,
-  method: ShippingMethod,
-  waitsForSupplier: boolean,
-  door: { lat: number; lng: number } | null = null,
-) {
-  const town = findDestination(address);
-  const destination: Place = door ? { name: town.name, lat: door.lat, lng: door.lng } : town;
-  const zone = deliveryZoneOf(address.country ?? SHOP_COUNTRY);
-  const times = TIMETABLE[zone][method];
-  const wait = waitsForSupplier ? SUPPLIER_EXTRA_DAYS * 24 : 0;
-  const at = (hours: number) => hoursAfter(paidAt, wait + hours);
+export function planShipment(address: Pick<Stripe.Address, "city" | "state" | "country">, paidAt: Date, method: ShippingMethod, waitsForSupplier: boolean) {
+  // "EL" for Endleaf, plus 10 random digits.
+  const trackingNumber = `EL${randomInt(1_000_000_000, 10_000_000_000)}`;
+  // Small, steady differences between parcels (the van comes at 11:20 for one, 15:05 for another),
+  // taken from the tracking number so the same parcel always gets the same ones.
+  const vary = (salt: number, spread: number) => (((Number(trackingNumber.slice(-6)) * (salt * 7 + 3)) % 997) / 997) * spread;
 
+  const destination = findDestination(address);
+  const country = (address.country ?? SHOP_COUNTRY).toUpperCase();
+  const zone = deliveryZoneOf(country);
+  const home = WAREHOUSE_CLOCK;
+  // The buyer's clock: Bucharest's at home, the sun's elsewhere (see longitudeClock).
+  const local: Clock = zone === "home" ? home : longitudeClock(destination.lng);
+
+  const leaves = dispatchDay(paidAt, method, waitsForSupplier);
+  const arrives = addWorkingDays(leaves, transitDays(zone, method, country, destination));
+  const eve = previousWorkingDay(arrives); // the evening before the delivery day
+
+  // At the warehouse: packed within the next hour or two when the order came in during the day,
+  // otherwise first thing on the day it leaves; collected in the late afternoon.
+  const sameDay = dayOf(paidAt, home) === leaves && hourOf(paidAt, home) >= 8;
+  const packed = sameDay ? new Date(paidAt.getTime() + (40 + vary(1, 70)) * 60_000) : momentAt(leaves, 8.5 + vary(1, 1.5), home);
   let events: PlannedEvent[] = [
-    { type: "packed", description: "Packed at the warehouse", place: WAREHOUSE, happensAt: at(times.packed) },
-    { type: "picked_up", description: `Collected by ${CARRIER_NAME}`, place: WAREHOUSE, happensAt: at(times.pickedUp) },
-    { type: "arrived_at_hub", description: "Arrived at the sorting hub", place: BUCHAREST_HUB, happensAt: at(times.hub) },
+    { type: "packed", description: "Packed at the warehouse", place: WAREHOUSE, happensAt: packed },
+    { type: "picked_up", description: `Collected by ${CARRIER_NAME}`, place: WAREHOUSE, happensAt: momentAt(leaves, method === "express" ? 18 : 17.25, home) },
+    { type: "arrived_at_hub", description: "Arrived at the sorting hub", place: BUCHAREST_HUB, happensAt: momentAt(leaves, 19.5 + vary(2, 0.6), home) },
   ];
 
-  let lastHub: Place;
+  let lastHub: Place = BUCHAREST_HUB;
   if (zone === "home") {
-    lastHub = HUBS.reduce((best, hub) => (distanceKm(hub, destination) < distanceKm(best, destination) ? hub : best));
-    if (lastHub !== BUCHAREST_HUB) {
+    // By road at night to the hub nearest the buyer (no extra stop for Bucharest and around it).
+    const regional = HUBS.reduce((best, hub) => (distanceKm(hub, destination) < distanceKm(best, destination) ? hub : best));
+    if (regional !== BUCHAREST_HUB) {
+      const departs = momentAt(eve, 22.5, home);
+      const hours = 1.5 + distanceKm(BUCHAREST_HUB, regional) / 75;
       events.push(
-        { type: "departed_hub", description: "On its way to the regional hub", place: BUCHAREST_HUB, happensAt: at(times.leftHub) },
-        { type: "arrived_at_hub", description: "Arrived at the regional hub", place: lastHub, happensAt: at(times.arrived) },
+        { type: "departed_hub", description: "On its way to the regional hub", place: BUCHAREST_HUB, happensAt: departs },
+        { type: "arrived_at_hub", description: "Arrived at the regional hub", place: regional, happensAt: new Date(departs.getTime() + hours * 3_600_000) },
       );
+      lastHub = regional;
     }
   } else {
-    // Abroad: by road within Europe, by air to the rest of the world, to the main hub of the buyer's
-    // country (at its capital), through customs if there is a border, then to the buyer's own town.
-    const country = findCountry(address.country) ?? { name: countryName(address.country), lat: destination.lat, lng: destination.lng };
-    const gateway: Place = { name: `${country.name} sorting hub`, lat: country.lat, lng: country.lng };
+    // Abroad: by truck within Europe, by plane to the rest of the world (and by plane for express),
+    // to the main hub of the buyer's country at its capital, through customs if there is a border,
+    // then to the depot of the buyer's own town.
+    const found = findCountry(country);
+    const name = found?.name ?? countryName(country);
+    const gateway: Place = { name: `${name} sorting hub`, lat: found?.lat ?? destination.lat, lng: found?.lng ?? destination.lng };
+    const customs = crossesCustoms(country);
+    const hour = 3_600_000;
+    const flightHours = 2.5 + distanceKm(AIRPORT, gateway) / 800;
+    // Delivered the very next working day (express within Europe): everything happens overnight.
+    const overnight = eve === leaves;
+
+    let departs: Date;
+    let landed: Date;
+    if (zone === "europe" && method === "standard") {
+      // By truck, leaving the same night; in the country the afternoon before the delivery day
+      // (the day before that when customs are on the way).
+      departs = momentAt(leaves, 23, home);
+      landed = momentAt(customs ? previousWorkingDay(eve) : eve, 13 + vary(3, 2), local);
+    } else if (method === "standard") {
+      // The rest of the world, standard: by air cargo. The parcel waits at the airport for a
+      // flight that lands two working days before the delivery day.
+      events.push({ type: "departed_hub", description: "On its way to the airport", place: BUCHAREST_HUB, happensAt: momentAt(leaves, 23, home) });
+      landed = momentAt(previousWorkingDay(eve), 13 + vary(3, 2), local);
+      departs = new Date(landed.getTime() - flightHours * hour);
+    } else {
+      // Express: on that night's flight.
+      departs = momentAt(leaves, 23.25, home);
+      landed = new Date(departs.getTime() + flightHours * hour);
+    }
     events.push(
-      zone === "world"
-        ? { type: "departed_hub", description: `Flown out to ${country.name}`, place: AIRPORT, happensAt: at(times.leftHub) }
-        : { type: "departed_hub", description: `On its way to ${country.name}`, place: BUCHAREST_HUB, happensAt: at(times.leftHub) },
-      { type: "arrived_at_hub", description: `Arrived in ${country.name}`, place: gateway, happensAt: at(times.arrived) },
+      zone === "europe" && method === "standard"
+        ? { type: "departed_hub", description: `On its way to ${name}`, place: BUCHAREST_HUB, happensAt: departs }
+        : { type: "departed_hub", description: `Flown out to ${name}`, place: AIRPORT, happensAt: departs },
+      { type: "arrived_at_hub", description: `Arrived in ${name}`, place: gateway, happensAt: landed },
     );
-    if (crossesCustoms(address.country)) {
-      events.push({ type: "arrived_at_hub", description: "Cleared customs", place: gateway, happensAt: at(times.customs) });
+    let cleared = landed;
+    if (customs) {
+      // Customs clear a parcel the day before it is delivered; overnight ones straight away.
+      cleared = overnight ? new Date(landed.getTime() + 1.5 * hour) : momentAt(eve, 11 + vary(4, 3), local);
+      events.push({ type: "arrived_at_hub", description: "Cleared customs", place: gateway, happensAt: cleared });
     }
     lastHub = gateway;
     if (distanceKm(gateway, destination) > 40) {
-      // A depot on the edge of the buyer's town, a few kilometres out, like the hubs at home.
-      lastHub = { name: `${destination.name} depot`, lat: destination.lat + 0.03, lng: destination.lng - 0.04 };
+      // A depot on the edge of the buyer's town, reached during the night before the delivery day
+      // (overnight parcels go straight on after landing).
+      const depot: Place = { name: `${destination.name} depot`, lat: destination.lat + 0.03, lng: destination.lng - 0.04 };
+      const onward = overnight ? new Date(cleared.getTime() + 0.75 * hour) : momentAt(eve, 21, local);
+      const reached = overnight ? new Date(onward.getTime() + 2 * hour) : momentAt(arrives, 4.5, local);
       events.push(
-        { type: "departed_hub", description: `On its way to ${destination.name}`, place: gateway, happensAt: at(times.customs + 2) },
-        { type: "arrived_at_hub", description: "Arrived at the local depot", place: lastHub, happensAt: at(times.depot) },
+        { type: "departed_hub", description: `On its way to ${destination.name}`, place: gateway, happensAt: onward },
+        { type: "arrived_at_hub", description: "Arrived at the local depot", place: depot, happensAt: reached },
       );
+      lastHub = depot;
     }
   }
+
+  // The last day: the van leaves in the morning and calls between 10:00 and 17:00, the buyer's time.
   events.push(
-    { type: "out_for_delivery", description: "Out for delivery", place: lastHub, happensAt: at(times.outForDelivery) },
-    { type: "delivered", description: "Delivered", place: destination, happensAt: at(times.delivered) },
+    { type: "out_for_delivery", description: "Out for delivery", place: lastHub, happensAt: momentAt(arrives, 7.75 + vary(5, 0.75), local) },
+    { type: "delivered", description: "Delivered", place: destination, happensAt: momentAt(arrives, 10 + vary(6, 7), local) },
   );
 
-  if (DEMO_SPEED) events = keepMoving(events, hoursAfter(paidAt, wait), timetableMs(times.delivered));
+  // Never two steps out of order, whatever the time zones did: each at least a quarter of an hour
+  // after the one before.
+  for (let i = 1; i < events.length; i += 1) {
+    const earliest = events[i - 1].happensAt.getTime() + 15 * 60_000;
+    if (events[i].happensAt.getTime() < earliest) events[i] = { ...events[i], happensAt: new Date(earliest) };
+  }
 
-  // "EL" for Endleaf, plus 10 random digits.
-  const trackingNumber = `EL${randomInt(1_000_000_000, 10_000_000_000)}`;
+  events = events.map((event) => ({ ...event, happensAt: demoSpeed(paidAt, event.happensAt) }));
   return { trackingNumber, events };
 }
 
-// The demo's timetable. A real parcel spends most of its trip waiting: overnight at the warehouse,
-// a day at a hub. Sped up to minutes, that is a parcel standing still on the map for most of the
-// time. So at demo speed the same steps are spread differently: packed and collected within a few
-// seconds, a short stop at each place on the way, and the rest of the time on the move, each
-// stretch taking time in proportion to its length (the parcel keeps an even pace across the map).
-// It still arrives exactly when the timetable says (and the checkout promised).
-const PACKING_MS = 8_000; // at most: from paid (or from the books coming in) to collected
-const STOP_MS = 3_000; // at most: between two steps at the same place (arrived, then sent on)
-
-function keepMoving(events: PlannedEvent[], start: Date, totalMs: number): PlannedEvent[] {
-  // The places in order, each with its steps (the warehouse: packed, collected; a hub: arrived, left…).
-  const places: { place: Place; events: PlannedEvent[] }[] = [];
-  for (const event of events) {
-    const last = places.at(-1);
-    if (last && last.place.lat === event.place.lat && last.place.lng === event.place.lng) last.events.push(event);
-    else places.push({ place: event.place, events: [event] });
-  }
-
-  const packing = Math.min(totalMs * 0.08, PACKING_MS);
-  const stop = Math.min(totalMs * 0.025, STOP_MS);
-  const stops = places.slice(1).reduce((sum, { events }) => sum + (events.length - 1) * stop, 0);
-  const moving = totalMs - packing - stops;
-
-  // Each stretch's share of the moving time. A very short one (a few streets) still takes a moment.
-  const lengths = places.slice(1).map(({ place }, i) => distanceKm(places[i].place, place));
-  const total = lengths.reduce((sum, length) => sum + length, 0);
-  const weights = lengths.map((length) => Math.max(length, total * 0.03));
-  const weightSum = weights.reduce((sum, weight) => sum + weight, 0) || 1;
-
-  const timed: PlannedEvent[] = [];
-  const at = (ms: number) => new Date(start.getTime() + Math.round(ms));
-  // At the warehouse: packed, then collected when the packing time is up.
-  places[0].events.forEach((event, i, all) => timed.push({ ...event, happensAt: at(packing * (all.length === 1 ? 1 : 0.4 + (0.6 * i) / (all.length - 1))) }));
-  let clock = packing;
-  places.slice(1).forEach(({ events }, i) => {
-    clock += (moving * weights[i]) / weightSum;
-    events.forEach((event, j) => timed.push({ ...event, happensAt: at(clock + j * stop) }));
-    clock += (events.length - 1) * stop;
-  });
-  timed[timed.length - 1].happensAt = at(totalMs); // delivered: exactly on time
-  return timed;
+// DELIVERY_SPEEDUP above 1 (for trying the shop out): the same plan, that many times sooner.
+function demoSpeed(start: Date, at: Date): Date {
+  if (SPEEDUP === 1) return at;
+  return new Date(start.getTime() + (at.getTime() - start.getTime()) / SPEEDUP);
 }
 
-// What the buyer sees for each step, and how far along the progress bar it is (0 = just paid).
-export const PROGRESS_STEPS = ["Order placed", "Packed", "On its way", "Out for delivery", "Delivered"] as const;
-
+// Where an order stands, in a word or two, and how far along it is (0 = just paid, 4 = delivered).
 export function progressFor(latest: ShipmentEventType | null): { step: number; label: string } {
   switch (latest) {
     case null:
@@ -236,13 +260,25 @@ export function progressFor(latest: ShipmentEventType | null): { step: number; l
   }
 }
 
-// The trip back, for a return: our driver collects the parcel the next day, it travels back to the
-// warehouse as long as a standard delivery takes, and once the books are checked the refund goes out.
-export function planReturnTrip(startedAt: Date, country: string | null | undefined) {
-  const travel = TIMETABLE[deliveryZoneOf(country ?? SHOP_COUNTRY)].standard.delivered;
+// The trip back, for a return: our driver collects the parcel during the next working day, at the
+// buyer's address; it travels back to the warehouse in as many working days as a standard delivery
+// takes, and the refund goes out the working day after the books are checked.
+export function planReturnTrip(startedAt: Date, address: Pick<Stripe.Address, "city" | "state" | "country"> | null | undefined) {
+  const country = (address?.country ?? SHOP_COUNTRY).toUpperCase();
+  const zone = deliveryZoneOf(country);
+  const destination = address ? findDestination(address) : null;
+  const local: Clock = zone === "home" || !destination ? WAREHOUSE_CLOCK : longitudeClock(destination.lng);
+  const vary = (salt: number, spread: number) => ((Math.floor(startedAt.getTime() / 1000) * (salt * 7 + 3)) % 997) / 997 * spread;
+
+  const collectedDay = addWorkingDays(dayOf(startedAt, local) + 1, 0);
+  const collected = momentAt(collectedDay, 10 + vary(1, 6), local);
+  const receivedDay = addWorkingDays(dayOf(collected, WAREHOUSE_CLOCK), transitDays(zone, "standard", country, destination));
+  const received = momentAt(receivedDay, 10 + vary(2, 4), WAREHOUSE_CLOCK);
+  const refund = momentAt(addWorkingDays(receivedDay + 1, 0), 9.5 + vary(3, 2), WAREHOUSE_CLOCK);
+
   return {
-    droppedOffAt: hoursAfter(startedAt, 24), // collected from the buyer
-    receivedAt: hoursAfter(startedAt, 24 + travel), // back at our warehouse
-    refundDueAt: hoursAfter(startedAt, 48 + travel), // checked, refund sent
+    droppedOffAt: demoSpeed(startedAt, collected), // collected from the buyer
+    receivedAt: demoSpeed(startedAt, received), // back at our warehouse
+    refundDueAt: demoSpeed(startedAt, refund), // checked, refund sent
   };
 }

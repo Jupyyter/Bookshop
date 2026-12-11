@@ -24,6 +24,8 @@
   --color-brand-tint: #e2f0f1;
   --color-marker: #ffe14d; /* highlighter yellow: prices to notice and buttons that spend money */
   --color-marker-dark: #f2cf1f;
+  --color-marker-tint: #fff6cf; /* the band behind the deals */
+  --color-plate: #fffdf7; /* the bookplate's paper, a shade warmer than the page */
   --color-sale: #c5311f; /* reduced prices and errors */
   --color-sale-tint: #fdecea;
   --color-ok: #1a7242; /* in stock, success */
@@ -35,9 +37,26 @@
 }
 
 @layer base {
+  /* How much of the header stays at the top of the window while the page scrolls: its green bar
+     (header-frame.tsx). Anything else that stays put while scrolling keeps below it. */
+  :root {
+    --header-bar: 3.5rem;
+    @media (width >= 80rem) {
+      --header-bar: 2.75rem;
+    }
+  }
+
   html {
     color-scheme: light; /* one theme: the shop looks the same whatever the device's dark mode says */
     scrollbar-gutter: stable; /* the page doesn't jump sideways when a pop-up hides the scroll bar */
+  }
+
+  /* A link to a part of a page (#orders), or the Tab key moving to something near the top, brings it
+     to rest a little under the green bar, not behind it. Only for the page's own content: room kept
+     for the whole window (scroll-padding) would count the header's own search field as hidden
+     behind the header, and typing in it would scroll the page. */
+  #content :is([id], a[href], button, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-top: calc(var(--header-bar) + 1.5rem);
   }
   /* While a pop-up is open, only the pop-up scrolls: the page behind it stays where it is. */
   html:has(dialog[open]) {
@@ -244,6 +263,49 @@
     @apply animate-pulse rounded bg-mist;
   }
 
+  /* ---------- endpapers ----------
+     The shop is named after the endpaper, the decorated sheet inside a book's covers. Its own is a
+     marbled paper in the shop's colours (public/endpaper.webp, a tile that repeats sideways), and
+     it lines the front and the back of the site: the home page opens on it, and the footer is
+     printed on it. A bookplate, the label pasted on an endpaper, carries what sits on top. */
+
+  .endpaper {
+    background: var(--color-brand-dark) url("/endpaper.webp") center / auto 100% repeat-x;
+  }
+  /* A narrow strip of it, at its usual scale: the edge of the paper showing (the footer's top). */
+  .endpaper-edge {
+    background: var(--color-brand-dark) url("/endpaper.webp") center top / auto 40rem repeat-x;
+  }
+  /* The same paper under a dark wash, for text set straight on it (the footer). */
+  .endpaper-dim {
+    background:
+      linear-gradient(rgb(5 40 45 / 0.9), rgb(5 40 45 / 0.93)),
+      var(--color-brand-dark) url("/endpaper.webp") center top / auto 40rem repeat;
+  }
+
+  /* On the dark paper the keyboard's outline is drawn in yellow, so it still shows. */
+  .endpaper-dim :focus-visible {
+    outline-color: var(--color-marker);
+  }
+
+  /* A bookplate: warm paper, a thin double rule inside its edge, pasted down with a soft shadow. */
+  .bookplate {
+    @apply relative rounded-[3px] p-6 text-ink sm:p-10;
+    background: var(--color-plate);
+    box-shadow:
+      inset 0 0 0 9px var(--color-plate),
+      inset 0 0 0 10px rgb(19 36 44 / 0.3),
+      inset 0 0 0 13px var(--color-plate),
+      inset 0 0 0 14px rgb(19 36 44 / 0.14),
+      0 1px 2px rgb(0 0 0 / 0.25),
+      0 24px 48px -20px rgb(0 0 0 / 0.6);
+  }
+
+  /* A book standing up on the endpaper: a deeper shadow, as if it were lifted off the page. */
+  .book-lifted {
+    filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.3)) drop-shadow(0 26px 30px rgb(0 0 0 / 0.45));
+  }
+
   /* ---------- the shelf ----------
      The shop's signature: books standing in a row on a shelf board. The row scrolls sideways;
      the board is painted on the row itself, so it stays put while the books slide along it. */
@@ -284,6 +346,80 @@
   }
   .shelf .cover-below {
     @apply pt-4;
+  }
+
+  /* ---------- rows that scroll sideways (drag-scroller.tsx) ----------
+     A mouse drags the row itself, so the scroll bar isn't needed: it is hidden, and round arrows
+     appear at both ends while the pointer is over the row. Fingers swipe as usual. The pointer keeps
+     its usual arrow; only links show the hand, as everywhere else. */
+  .scroller {
+    @apply relative;
+  }
+  .scroller-row {
+    scrollbar-width: none;
+  }
+  .scroller-row::-webkit-scrollbar {
+    display: none;
+  }
+  .scroller-arrow {
+    @apply absolute z-30 hidden size-11 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-ink/15 bg-paper text-ink opacity-0 shadow-lift transition-opacity duration-150 hover:border-ink/40 disabled:pointer-events-none disabled:opacity-0;
+    top: 40%;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .scroller-arrow {
+      display: grid;
+    }
+    .scroller:hover .scroller-arrow:not(:disabled) {
+      @apply opacity-100;
+    }
+  }
+
+  /* ---------- a trip, left to right (route-timeline.tsx) ----------
+     One column per place. Each stop draws its dot, and the road from its dot to the next one:
+     solid where the parcel has been, dashed ahead of it. */
+  /* The row scrolls, and a scrolling box cuts off whatever sticks out of it: the padding leaves
+     room for the ring round the current stop's dot, and the negative margin gives that room back,
+     so the dots and the text still line up with the heading. */
+  .route {
+    @apply relative -mx-2 -mt-2 grid overflow-x-auto px-2 pt-2 pb-2;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(9.5rem, 1fr);
+  }
+  .route-stop {
+    @apply relative pt-8 pr-5;
+  }
+  /* Too long for the screen: the edge with more beyond it fades out. */
+  .route[data-at-start="false"] {
+    mask-image: linear-gradient(to right, transparent, black 2.5rem);
+  }
+  .route[data-at-end="false"] {
+    mask-image: linear-gradient(to left, transparent, black 2.5rem);
+  }
+  .route[data-at-start="false"][data-at-end="false"] {
+    mask-image: linear-gradient(to right, transparent, black 2.5rem, black calc(100% - 2.5rem), transparent);
+  }
+  .route-stop::before {
+    content: "";
+    @apply absolute top-1 left-0 z-10 size-4 rounded-full bg-brand;
+    box-shadow: 0 0 0 3px var(--color-paper);
+  }
+  .route-stop::after {
+    content: "";
+    @apply absolute top-[0.6875rem] left-2 h-[3px] w-full bg-brand;
+  }
+  .route-stop:last-child::after {
+    display: none;
+  }
+  .route-stop.leads-ahead::after {
+    background: repeating-linear-gradient(90deg, var(--color-line) 0 8px, transparent 8px 14px);
+  }
+  .route-stop.is-ahead::before {
+    @apply border-2 border-line bg-paper;
+  }
+  .route-stop.is-current::before {
+    box-shadow:
+      0 0 0 3px var(--color-paper),
+      0 0 0 7px rgb(11 93 102 / 0.25);
   }
 
   /* A place in a ranking (the home page's top ten): a big outlined numeral the cover leans on. */
@@ -348,6 +484,10 @@
   dialog.modal {
     @apply m-auto max-h-[calc(100dvh-2rem)] w-[min(100vw-2rem,44rem)] overflow-y-auto overscroll-contain rounded-lg bg-paper p-0 text-ink shadow-lift;
   }
+  /* Open, its parts stand in a column: title bar, content, and the buttons pushed to the bottom. */
+  dialog.modal[open] {
+    @apply flex flex-col;
+  }
   dialog.modal::backdrop,
   .drawer::backdrop {
     background: rgb(19 36 44 / 0.55);
@@ -358,6 +498,17 @@
   .drawer {
     @apply fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(92vw,26rem)] max-w-none overflow-y-auto border-0 bg-paper p-0 text-ink shadow-lift;
   }
+}
+
+/* While a row is being dragged: no snapping (it would fight the pointer), no text selection, and
+   nothing under the pointer reacts (no hover lift, no underline). Outside the layers, so it also
+   wins over a row's own utility classes, like the ranking's snap-x. */
+.scroller-row.is-dragging {
+  scroll-snap-type: none;
+  user-select: none;
+}
+.scroller-row.is-dragging > * {
+  pointer-events: none;
 }
 
 @media print {

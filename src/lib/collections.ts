@@ -82,6 +82,34 @@ export async function getCollectionShelf(slug: string, limit = 60): Promise<Book
     .limit(limit);
 }
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+// The candidates for the home page's book of the week: much-loved books (rated 4.2 or more by at
+// least 100,000 readers) that stand on their own or start a series, in stock, with a cover and a
+// description long enough to quote. Each Monday the next one in the list comes first; the home page
+// takes the first one that isn't already on the page.
+export async function getBookOfTheWeekCandidates(): Promise<(BookCard & { description: string })[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("catalogue");
+
+  const rows = await db
+    .select({ ...cardColumns, description: books.description })
+    .from(books)
+    .where(
+      sql`${books.rating} >= 4.2 and ${books.ratingsCount} >= 100000 and ${books.availability} = 'in_stock' and ${books.coverUrl} is not null
+          and coalesce(${books.language}, 'English') = 'English' and length(${books.description}) between 300 and 1600
+          and (${books.seriesNumber} is null or ${books.seriesNumber} = '1') and ${books.title} not ilike '%box%set%'`,
+    )
+    .orderBy(sql`${books.ratingsCount} desc`)
+    .limit(160);
+  const pool = rows.filter((row): row is typeof row & { description: string } => row.description !== null);
+  if (pool.length === 0) return [];
+  const week = Math.floor((Date.now() - Date.UTC(2024, 0, 1)) / WEEK_MS); // whole weeks since a Monday
+  const start = week % pool.length;
+  return [...pool.slice(start), ...pool.slice(0, start)];
+}
+
 // How many books each collection holds, and the biggest discount in the shop: the numbers the
 // home page quotes ("up to 40% off").
 export async function getCollectionStats(): Promise<{ counts: Record<string, number>; maxDiscount: number }> {

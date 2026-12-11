@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { startTransition, useActionState, useState } from "react";
 import { type StartReturnState, startReturn } from "@/app/actions/returns";
+import { ReturnIcon } from "@/components/icons";
 import { Modal, ModalBody, ModalFooter } from "@/components/modal";
 import { formatPrice } from "@/lib/pricing";
 import { RETURN_REASON_LABELS, RETURN_REASONS, type ReturnReason, refundFor } from "@/lib/return-rules";
@@ -12,11 +13,14 @@ type Props = { orderId: string; lines: Line[]; shippingCents: number };
 
 // "Return books" on an order's page: the return form in a pop-up, so starting a return doesn't
 // leave the order. (The same form also has a page of its own, /orders/…/return, for links.)
+// It is an after-sales action, not something to do with an order, so it looks like a link and
+// sits in the order's help box, apart from the order's own buttons.
 export function ReturnButton({ deadline, ...props }: Props & { deadline: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="btn btn-secondary" aria-haspopup="dialog">
+      <button type="button" onClick={() => setOpen(true)} className="link inline-flex cursor-pointer items-center gap-1.5 font-semibold" aria-haspopup="dialog">
+        <ReturnIcon className="size-4" />
         Return books
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="Return books">

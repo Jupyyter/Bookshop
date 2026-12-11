@@ -36,7 +36,7 @@ export default function HelpPage() {
       </nav>
 
       {SECTIONS.map(({ id, title, Body }) => (
-        <section key={id} id={id} className="mt-12 scroll-mt-6" aria-labelledby={`${id}-title`}>
+        <section key={id} id={id} className="mt-12" aria-labelledby={`${id}-title`}>
           <h2 id={`${id}-title`} className="section-title border-b-[3px] border-ink pb-2">
             {title}
           </h2>
@@ -56,8 +56,12 @@ function Delivery() {
         We deliver to more than 200 countries with our own service, {DELIVERY_SERVICE}, from our warehouse in {countryName(SHOP_COUNTRY)}. What it costs and how long it takes
         depends on where the parcel goes; the checkout shows the price and the arrival day for your address before you pay.
       </p>
+      <p>
+        Times are in working days, Monday to Friday. Orders paid by 14:00 (16:00 for express), Bucharest time, leave our warehouse the same day; later orders, and
+        orders placed at the weekend, leave the next working day. Our drivers deliver between 10:00 and 17:00.
+      </p>
       {DEMO_SPEED && (
-        <p className="notice">This is a demo shop, so deliveries and returns happen in minutes instead of days: you can watch a whole delivery on the map while you wait.</p>
+        <p className="notice">Deliveries and returns on this copy of the shop are sped up for testing: a working day passes in about a minute.</p>
       )}
       <div className="-mx-1 overflow-x-auto px-1">
         <table className="w-full min-w-[34rem] text-left">
@@ -98,11 +102,11 @@ function Delivery() {
         when you buy it, which adds about {SUPPLIER_WAIT}; if your order has one, the whole parcel waits for it and the dates at the checkout already say so.
       </p>
       <p>
-        Once your order is paid you can follow it step by step, on a map, from{" "}
+        Once your order is paid you can follow it step by step, with every scan of the parcel, from{" "}
         <Link href="/account" className="link">
           your orders
         </Link>
-        . The confirmation email has the same link.
+        . The confirmation email has the same link, and we email you again when the parcel arrives.
       </p>
     </>
   );
@@ -113,8 +117,8 @@ function Returns() {
     <>
       <p>
         You have {RETURN_WINDOW_DAYS} days from the day your parcel is delivered to return any book, for any reason. Open the order, press <strong>Return books</strong>, choose
-        what you&apos;re sending back and why. Our driver collects the parcel from your delivery address {within(duration(24))}, free of charge, wherever you are. It then takes
-        about as long to come back to us as a delivery takes to reach you.
+        what you&apos;re sending back and why. Our driver collects the parcel from your delivery address {within(duration(1))}, free of charge, wherever you are. It then takes
+        about as long to come back to us as a standard delivery takes to reach you, and the order page shows each step.
       </p>
       <p>
         When the books are back in our warehouse and checked, the money goes back to the card you paid with. We refund the price of each book you return. If the whole order comes
@@ -189,18 +193,11 @@ function Catalogue() {
         <a href="https://github.com/uchidalab/book-dataset" className="link" rel="noreferrer">
           github.com/uchidalab/book-dataset
         </a>
-        ), which gives their titles, ISBNs and cover images. The list of countries and the positions of towns on the tracking map come from{" "}
+        ), which gives their titles, ISBNs and cover images. The list of countries and the towns our delivery service plans its routes with come from{" "}
         <a href="https://www.naturalearthdata.com" className="link" rel="noreferrer">
           Natural Earth
         </a>
         , which is in the public domain.
-      </p>
-      <p>
-        The tracking map is drawn from{" "}
-        <a href="https://www.openstreetmap.org/copyright" className="link" rel="noreferrer">
-          OpenStreetMap
-        </a>{" "}
-        data: delivery addresses are found with its search service, Nominatim, and the roads between the stops come from the OSRM route planner.
       </p>
       <p>Prices, stock and delivery times are our own.</p>
     </>

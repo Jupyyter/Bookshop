@@ -58,6 +58,8 @@ function errorMessage(code: string): string {
       return "That link has expired or was already used. Sign in and we'll email you a fresh one.";
     case "account_not_linked":
       return "There's already an account with this email, but it hasn't been confirmed yet. Open the confirmation link we emailed you, then Google sign-in will work too.";
+    case "email_not_verified":
+      return "Google hasn't confirmed that this email address is yours, so we've emailed you a link to confirm it. Open it and you're signed in.";
     case "access_denied":
       return "Google sign-in was cancelled.";
     default:

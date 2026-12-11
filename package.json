@@ -13,7 +13,6 @@
     "db:seed": "node scripts/seed-books.mjs",
     "db:covers": "node scripts/check-covers.mjs",
     "db:studio": "drizzle-kit studio",
-    "postinstall": "node scripts/copy-map-worker.mjs",
     "orders:hurry": "node scripts/hurry-orders.mjs"
   },
   "dependencies": {
@@ -23,7 +22,6 @@
     "@stripe/stripe-js": "^10.5.0",
     "better-auth": "^1.7.23",
     "drizzle-orm": "^0.45.4",
-    "maplibre-gl": "^6.18.0",
     "next": "16.4.6",
     "nodemailer": "^10.5.0",
     "pg": "^8.23.1",

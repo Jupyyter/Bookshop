@@ -10,8 +10,9 @@ export const SITE_DESCRIPTION =
 // The shop delivers with its own vans (no real courier company is involved or named).
 export const DELIVERY_SERVICE = `${SITE_NAME} Delivery`;
 
-// Where every parcel leaves from, as shown on the tracking map and the receipt, and the country it
-// is in: deliveries inside that country are the fastest (see lib/countries.ts and lib/pricing.ts).
+// Where every parcel leaves from, as shown in the tracking history and on the receipt, and the
+// country it is in: deliveries inside that country are the fastest (see lib/countries.ts and
+// lib/pricing.ts).
 export const WAREHOUSE_NAME = `${SITE_NAME} warehouse, Bucharest`;
 export const SHOP_COUNTRY = "RO";
 

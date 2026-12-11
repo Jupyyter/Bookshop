@@ -2,25 +2,22 @@
 
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
-import { ConnectGoogleButton } from "@/components/auth-forms";
-import { CheckIcon } from "@/components/icons";
 import { Modal, ModalBody, ModalFooter } from "@/components/modal";
 import { authClient } from "@/lib/auth-client";
 
-// "Account information" on the account page: who you are and how you sign in, with pop-ups to
-// change the username and the password. Both go through Better Auth from the browser, like
-// signing in does, so its checks and rate limits apply.
+// "Account information" on the account page: who you are, with pop-ups to change the username and
+// the password. Both go through Better Auth from the browser, like signing in does, so its checks
+// and rate limits apply. (Google needs no row of its own: signing in with Google using the
+// account's email adds it to the account by itself, see lib/auth.ts.)
 
 type Props = {
   username: string | null;
   email: string;
   memberSince: string;
   hasPassword: boolean;
-  hasGoogle: boolean;
-  googleEnabled: boolean;
 };
 
-export function AccountDetails({ username, email, memberSince, hasPassword, hasGoogle, googleEnabled }: Props) {
+export function AccountDetails({ username, email, memberSince, hasPassword }: Props) {
   const [open, setOpen] = useState<"username" | "password" | null>(null);
   const close = () => setOpen(null);
 
@@ -34,23 +31,8 @@ export function AccountDetails({ username, email, memberSince, hasPassword, hasG
           <span title={email}>{email}</span>
         </Row>
         <Row term="Password" action={hasPassword ? <ChangeButton label="Change password" onClick={() => setOpen("password")} /> : null}>
-          {hasPassword ? <span aria-label="Set, hidden">••••••••••</span> : <span className="text-muted">None (Google)</span>}
+          {hasPassword ? <span aria-label="Set, hidden">••••••••••</span> : <span className="text-muted">None, you sign in with Google</span>}
         </Row>
-        <Row term="Google">
-          {hasGoogle ? (
-            <span className="tag tag-ok">
-              <CheckIcon className="size-4" />
-              Connected
-            </span>
-          ) : (
-            <span className="text-muted">Not connected</span>
-          )}
-        </Row>
-        {!hasGoogle && googleEnabled && (
-          <div className="py-1.5">
-            <ConnectGoogleButton />
-          </div>
-        )}
         <Row term="With us since">{memberSince}</Row>
       </dl>
 

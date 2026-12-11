@@ -1,11 +1,27 @@
 import Link from "next/link";
 import { ShelfBook } from "@/components/book-card";
-import type { BookCard } from "@/lib/books";
+import { DragScroller } from "@/components/drag-scroller";
+import { type BookCard, MIN_SHELF_BOOKS } from "@/lib/books";
 
 // A shelf: a heading, a link to everything behind it, and a row of books standing on a board.
-// (The board itself is drawn by the .shelf class in globals.css.)
-export function Shelf({ title, books, href, hrefLabel, note }: { title: string; books: BookCard[]; href?: string; hrefLabel?: string; note?: string }) {
-  if (books.length === 0) return null;
+// (The board itself is drawn by the .shelf class in globals.css; the row can be dragged with the
+// mouse, see drag-scroller.tsx.) With fewer than MIN_SHELF_BOOKS books it isn't drawn at all.
+export function Shelf({
+  title,
+  books,
+  href,
+  hrefLabel,
+  note,
+  min = MIN_SHELF_BOOKS,
+}: {
+  title: string;
+  books: BookCard[];
+  href?: string;
+  hrefLabel?: string;
+  note?: string;
+  min?: number;
+}) {
+  if (books.length === 0 || books.length < min) return null;
   const id = `shelf-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
     <section aria-labelledby={id}>
@@ -21,11 +37,11 @@ export function Shelf({ title, books, href, hrefLabel, note }: { title: string; 
       </div>
       {note && <p className="mt-1 text-[0.9375rem] text-muted">{note}</p>}
       {/* tabIndex lets keyboard users scroll the row with the arrow keys. */}
-      <div className="shelf mt-3" tabIndex={0} role="group" aria-labelledby={id}>
+      <DragScroller className="shelf mt-3" tabIndex={0} role="group" aria-labelledby={id}>
         {books.map((book) => (
           <ShelfBook key={book.id} book={book} />
         ))}
-      </div>
+      </DragScroller>
     </section>
   );
 }

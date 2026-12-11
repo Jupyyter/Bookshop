@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
 import { Suspense } from "react";
 import { AddToCartButton } from "@/components/add-to-cart-button";
+import { BookCover } from "@/components/book-cover";
 import { BookGallery } from "@/components/book-gallery";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { CompareToggle } from "@/components/compare";
@@ -18,6 +19,7 @@ import { books } from "@/db/schema";
 import {
   AGE_LABEL,
   authorLine,
+  belongsToSeries,
   type Book,
   bookIdFromParam,
   bookPath,
@@ -29,6 +31,7 @@ import {
   getSeriesShelf,
   getSeriesSlug,
   getSimilarShelf,
+  MIN_SHELF_BOOKS,
   pickForShelf,
 } from "@/lib/books";
 import { formatPrice, SUPPLIER_WAIT } from "@/lib/pricing";
@@ -151,6 +154,9 @@ async function BookView({ params }: Pick<Props, "params">) {
               )}
             </p>
           )}
+          <Suspense fallback={null}>
+            <SeriesStrip book={book} seriesSlug={seriesSlug} />
+          </Suspense>
           {book.rating !== null && (
             <p className="mt-3">
               <Rating rating={book.rating} count={book.ratingsCount} detailed />
@@ -162,7 +168,7 @@ async function BookView({ params }: Pick<Props, "params">) {
         </div>
 
         {/* The box that sells: price, availability, the buttons. Beside the text on wide screens, under the cover otherwise. */}
-        <aside className="panel h-fit md:col-span-2 xl:sticky xl:top-6 xl:col-span-1 xl:col-start-3 xl:row-span-2 xl:row-start-1" aria-label="Buy this book">
+        <aside className="panel h-fit md:col-span-2 xl:sticky xl:top-[calc(var(--header-bar)+1.5rem)] xl:col-span-1 xl:col-start-3 xl:row-span-2 xl:row-start-1" aria-label="Buy this book">
           <p>
             <Price book={book} size="lg" />
           </p>
@@ -317,19 +323,50 @@ function blurbOf(description: string | null): string | null {
   return sentence > 200 ? cut.slice(0, sentence + 1) : `${cut.slice(0, cut.lastIndexOf(" "))}…`;
 }
 
+// The other books of a short series, as small covers right under "Book 2 of …". A series with
+// MIN_SHELF_BOOKS or more gets a whole shelf further down instead (see MoreShelves).
+async function SeriesStrip({ book, seriesSlug }: { book: Book; seriesSlug: string | null }) {
+  if (!book.series) return null;
+  const others = await getSeriesShelf(book.series, book.id);
+  if (others.length === 0 || others.length >= MIN_SHELF_BOOKS) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-2">
+      <ul className="flex items-end gap-2" aria-label={`Other books of ${book.series}`}>
+        {others.map((other) => (
+          <li key={other.id}>
+            <Link href={bookPath(other)} title={other.title} className="group block w-11 sm:w-12">
+              <BookCover id={other.id} title={other.title} author={other.authors[0]} src={other.coverUrl} isbn={other.isbn} alt={other.title} className="transition-transform duration-150 group-hover:-translate-y-0.5" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {seriesSlug && (
+        <Link href={`/series/${seriesSlug}`} className="link pb-0.5 text-[0.9375rem]">
+          The whole series
+        </Link>
+      )}
+    </div>
+  );
+}
+
 // The shelves under the book: the rest of its series, more by the author, and similar books.
+// Every shelf needs MIN_SHELF_BOOKS books to be shown (a short series is shown as small covers
+// under the title instead, see SeriesStrip).
 async function MoreShelves({ book, seriesSlug, authorSlug, categoryName }: { book: Book; seriesSlug: string | null; authorSlug: string | null; categoryName: string | null }) {
   const author = book.authors[0];
   const [series, byAuthor, similar] = await Promise.all([
     book.series ? getSeriesShelf(book.series, book.id) : [],
-    author ? getAuthorShelf(author, book.id) : [],
+    // More than the shelf shows: the books of this series are taken out below.
+    author ? getAuthorShelf(author, book.id, 40) : [],
     getSimilarShelf({ id: book.id, primaryCategory: book.primaryCategory, ageGroup: book.ageGroup, language: book.language }),
   ]);
 
-  // A book appears on one shelf only: the series first, then the author, then the rest.
+  // A book appears on one shelf only: the series first, then the author, then the rest. "More by"
+  // leaves out the whole series, other editions of it included ("Rurouni Kenshin, Vol. 1 #1-3"),
+  // because the series shelf, or the covers under the title, already show it.
   const shown = new Set<string>([book.id]);
   for (const other of series) shown.add(other.id);
-  const authorBooks = byAuthor.filter((other) => !shown.has(other.id)).slice(0, 14);
+  const authorBooks = byAuthor.filter((other) => !shown.has(other.id) && !(book.series && belongsToSeries(other, book.series))).slice(0, 14);
   for (const other of authorBooks) shown.add(other.id);
 
   return (

@@ -38,7 +38,7 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
   const note = String(form.get("note") ?? "").trim();
   if (note.length > 500) return { error: "Keep the note under 500 characters." };
 
-  const result = await db.transaction(async (tx): Promise<{ error: string } | { id: string }> => {
+  const result = await db.transaction(async (tx): Promise<{ error: string } | { id: string; returnCode: string }> => {
     // Lock the order row: two returns submitted at the same moment (two tabs, a double click) wait
     // for each other here, so together they can never return more copies than were bought.
     await tx.select({ id: orders.id }).from(orders).where(eq(orders.id, orderId)).for("update");
@@ -68,11 +68,11 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
         refundCents: refund.totalCents,
         includesShipping: refund.shippingCents > 0,
         createdAt: startedAt,
-        ...planReturnTrip(startedAt, order.shippingAddress?.country),
+        ...planReturnTrip(startedAt, order.shippingAddress),
       })
-      .returning({ id: returns.id });
+      .returning({ id: returns.id, returnCode: returns.returnCode });
     await tx.insert(returnItems).values(chosen.map((line) => ({ ...line, returnId: created.id })));
-    return { id: created.id };
+    return created;
   });
 
   if ("error" in result) return { error: result.error };
@@ -85,7 +85,9 @@ export async function startReturn(_previous: StartReturnState, form: FormData): 
       console.error("Could not send the return email:", error);
     }
   });
-  redirect(`/account/returns/${result.id}`);
+  // Back to the order, where the new return now shows with what to do next. (?return= makes it a new
+  // address, so the order is read again rather than only scrolled; the page also thanks for it.)
+  redirect(`/orders/${orderId}?return=${result.returnCode}#return-${result.returnCode}`);
 }
 
 // "RT-" and 6 characters that can't be confused when written by hand (no 0/O, 1/I).

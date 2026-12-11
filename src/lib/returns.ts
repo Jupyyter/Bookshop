@@ -59,13 +59,28 @@ export async function returnableLines(orderId: string, tx: Tx | typeof db = db) 
 
 // ---------- reading returns ----------
 
-export async function listReturnsForUser(userId: string) {
-  return db.select().from(returns).where(eq(returns.userId, userId)).orderBy(desc(returns.createdAt));
-}
-
 export async function listReturnsForOrder(orderId: string) {
   return db.select().from(returns).where(eq(returns.orderId, orderId)).orderBy(desc(returns.createdAt));
 }
+
+// The order page's returns: each one with the books in it, newest first.
+export async function listReturnsWithItems(orderId: string) {
+  const found = await listReturnsForOrder(orderId);
+  if (found.length === 0) return [];
+  const items = await db
+    .select()
+    .from(returnItems)
+    .where(
+      inArray(
+        returnItems.returnId,
+        found.map((ret) => ret.id),
+      ),
+    )
+    .orderBy(returnItems.title);
+  return found.map((ret) => ({ ...ret, items: items.filter((item) => item.returnId === ret.id) }));
+}
+
+export type ReturnWithItems = Awaited<ReturnType<typeof listReturnsWithItems>>[number];
 
 export async function getReturn(returnId: string) {
   const [found] = await db.select().from(returns).where(eq(returns.id, returnId));

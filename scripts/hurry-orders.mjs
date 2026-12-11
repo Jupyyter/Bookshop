@@ -1,7 +1,8 @@
-// `npm run orders:hurry`: orders and returns placed before the demo speed (or with a slower one)
-// still follow their old timetable, days long. This replans the ones still under way at the
-// current speed, as if they had been placed with it: every step comes as many times sooner as
-// DELIVERY_SPEEDUP says (1800 unless .env.local sets another). Finished ones are left as they are.
+// `npm run orders:hurry`: for trying the shop out. Deliveries and returns take working days, like
+// in a real shop (lib/courier.ts); this makes the ones still under way happen sooner, so a whole
+// order, return and refund can be followed in minutes: every step that hasn't happened yet comes
+// as many times sooner as DELIVERY_SPEEDUP says (1800 unless .env.local sets another: two days
+// become about two minutes). Finished ones are left as they are.
 
 import pg from "pg";
 

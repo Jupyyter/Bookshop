@@ -1,6 +1,6 @@
 // Every county seat in Romania (plus Bucharest), with its county code and coordinates.
-// Used to put the buyer's town on the tracking map. Smaller towns fall back to their county seat,
-// so the map position is approximate for them.
+// The delivery service uses them to send each parcel through the sorting hub nearest the buyer's
+// town (lib/courier.ts). Smaller towns count as their county seat.
 
 export type Place = { name: string; lat: number; lng: number };
 type City = Place & { county: string; countyName: string; aliases?: string[] };

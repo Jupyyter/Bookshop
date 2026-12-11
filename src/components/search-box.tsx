@@ -11,7 +11,9 @@ import type { Suggestion } from "@/lib/suggest";
 // opens one. Submitting the field itself goes to /search?q=…, which also works before the page's
 // JavaScript has loaded.
 
-function SearchForm({ q, compact }: { q: string; compact: boolean }) {
+type Props = { compact?: boolean; className?: string };
+
+function SearchForm({ q, compact = false, className = "" }: Props & { q: string }) {
   const router = useRouter();
   const listId = useId();
   const inputId = useId();
@@ -71,7 +73,7 @@ function SearchForm({ q, compact }: { q: string; compact: boolean }) {
   }
 
   return (
-    <Form action="/search" role="search" className="relative flex" onSubmit={() => setOpen(false)}>
+    <Form action="/search" role="search" className={`relative flex ${className}`} onSubmit={() => setOpen(false)}>
       <label htmlFor={inputId} className="sr-only">
         Search the shop
       </label>
@@ -96,7 +98,9 @@ function SearchForm({ q, compact }: { q: string; compact: boolean }) {
         aria-expanded={shown}
         aria-controls={listId}
         aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
-        className={compact ? "field bg-paper pr-12" : "field rounded-r-none border-r-0 focus:relative"}
+        // The wide header's field is a little lower while it sits in the green bar stuck at the top,
+        // and shows the keyboard in yellow there (green on green wouldn't show).
+        className={compact ? "field bg-paper pr-12" : "field rounded-r-none border-r-0 group-data-[stuck]/header:min-h-9 group-data-[stuck]/header:border-transparent group-data-[stuck]/header:focus:outline-marker focus:relative"}
       />
       {compact ? (
         // The compact header: the magnifier sits inside the field, at its right end.
@@ -104,9 +108,14 @@ function SearchForm({ q, compact }: { q: string; compact: boolean }) {
           <SearchIcon className="size-5" />
         </button>
       ) : (
-        <button type="submit" className="btn btn-primary rounded-l-none px-4" aria-label="Search">
+        // In the green bar, a darker green button with just the magnifier.
+        <button
+          type="submit"
+          className="btn btn-primary rounded-l-none px-4 group-data-[stuck]/header:min-h-9 group-data-[stuck]/header:bg-brand-dark group-data-[stuck]/header:px-3 group-data-[stuck]/header:hover:bg-ink"
+          aria-label="Search"
+        >
           <SearchIcon />
-          Search
+          <span className="group-data-[stuck]/header:hidden">Search</span>
         </button>
       )}
 
@@ -144,18 +153,19 @@ function SearchForm({ q, compact }: { q: string; compact: boolean }) {
 }
 
 // Reads what was searched from the address bar, so the field keeps showing it on the results page.
-function CurrentSearch({ compact }: { compact: boolean }) {
+function CurrentSearch(props: Props) {
   const params = useSearchParams();
   const q = params.get("q") ?? "";
-  return <SearchForm key={q} q={q} compact={compact} />; // a new search (or leaving the results) resets the field
+  return <SearchForm key={q} q={q} {...props} />; // a new search (or leaving the results) resets the field
 }
 
 // `compact`: the version in the narrow header, a white field across the whole row.
-export function SearchBox({ compact = false }: { compact?: boolean }) {
+// `className`: for where the header places it.
+export function SearchBox(props: Props) {
   // The address bar is only known once a visitor asks for the page; until then, the empty field.
   return (
-    <Suspense fallback={<SearchForm q="" compact={compact} />}>
-      <CurrentSearch compact={compact} />
+    <Suspense fallback={<SearchForm q="" {...props} />}>
+      <CurrentSearch {...props} />
     </Suspense>
   );
 }

@@ -24,10 +24,10 @@ const brandName = (brand: string) => BRANDS[brand] ?? brand.charAt(0).toUpperCas
 let stripeScript: Promise<Stripe | null> | null = null;
 
 type Step = { step: "all" } | { step: "add"; fromList: boolean } | { step: "remove"; card: CardView; fromList: boolean };
-const SHOWN = 2;
+const SHOWN = 1; // on the page itself; the others are one click away, under "See all"
 
-// The first two cards, "See all" for the rest, and one pop-up whose steps follow each other (the
-// whole list, then adding or removing a card), with an arrow at the top left back to the list.
+// The first card, "See all" for the rest, and one pop-up whose steps follow each other (the whole
+// list, then adding or removing a card), with an arrow at the top left back to the list.
 export function SavedCards({ cards, publishableKey, justSaved, className }: { cards: CardView[]; publishableKey: string | null; justSaved: boolean; className?: string }) {
   const [view, setView] = useState<Step | null>(null);
   const close = () => setView(null);
