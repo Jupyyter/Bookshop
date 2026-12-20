@@ -7,6 +7,7 @@ import type Stripe from "stripe";
 import { Logo } from "@/components/logo";
 import { PrintButton } from "@/components/print-button";
 import { stripeAddressLines } from "@/lib/addresses";
+import { brandName } from "@/lib/card-brands";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { getOrderDetails, orderNumber } from "@/lib/orders";
 import { formatPrice, SHIPPING_LABEL } from "@/lib/pricing";
@@ -37,7 +38,7 @@ async function paymentDetails(paymentIntentId: string | null) {
     const intent = await getStripe().paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
     const charge = intent.latest_charge as Stripe.Charge | null;
     const card = charge?.payment_method_details?.card;
-    return { card: card ? `${card.brand} ending in ${card.last4}` : null, stripeReceipt: charge?.receipt_url ?? null };
+    return { card: card ? `${card.brand ? brandName(card.brand) : "Card"} ending in ${card.last4}` : null, stripeReceipt: charge?.receipt_url ?? null };
   } catch (error) {
     console.error("Could not load the payment from Stripe:", error);
     return null;

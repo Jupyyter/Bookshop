@@ -30,9 +30,10 @@ export async function startCardSetup(): Promise<{ clientSecret: string } | { err
   return { error: "The card form didn't open. Try again in a minute." };
 }
 
-// Step 2, once Stripe has confirmed the card: mark it as one to offer on the payment page (Stripe
-// only offers saved cards marked "always"). The ID comes from the browser, so it is checked to
-// belong to this account's customer first.
+// Step 2, once Stripe has confirmed the card: mark it as one to offer on the payment page (on its own,
+// Stripe only offers saved cards marked "always"; the payment page asks for every saved card anyway,
+// see actions/checkout.ts). The ID comes from the browser, so it is checked to belong to this
+// account's customer first.
 export async function finishCardSetup(setupIntentId: string): Promise<void> {
   const user = await getCurrentUser();
   if (!user || !SETUP_ID.test(setupIntentId)) return;
@@ -65,6 +66,9 @@ export async function addCard(): Promise<{ error: string }> {
       customer: await getOrCreateStripeCustomerId(user),
       currency: CURRENCY,
       allowed_payment_method_types: ["card"],
+      // This page only saves a card to the account, so no Link box ("Save my information for faster
+      // checkout") on it: that would save the card a second time, with Stripe instead of with us.
+      wallet_options: { link: { display: "never" } },
       success_url: `${siteUrl}/account?card=saved#cards`,
       cancel_url: `${siteUrl}/account#cards`,
     });

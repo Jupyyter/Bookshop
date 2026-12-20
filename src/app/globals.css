@@ -479,7 +479,7 @@
     }
   }
 
-  /* ---------- pop-ups (the order review, the filters, the account's forms; the menu) ---------- */
+  /* ---------- pop-ups (the filters, the account's forms, the checkout's addresses; the menu) ---------- */
 
   dialog.modal {
     @apply m-auto max-h-[calc(100dvh-2rem)] w-[min(100vw-2rem,44rem)] overflow-y-auto overscroll-contain rounded-lg bg-paper p-0 text-ink shadow-lift;

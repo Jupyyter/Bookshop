@@ -102,70 +102,72 @@ async function Order({ params, searchParams }: Pick<Props, "params" | "searchPar
           { href: `/orders/${order.id}`, label: `Order ${orderNumber(order.id)}` },
         ]}
       />
-      <h1 className="page-title mt-3">{title}</h1>
-      <p className="lead">
-        {summary} Order {orderNumber(order.id)}
-        {order.paidAt && <>, placed on {formatDate(order.paidAt, timeZone)}</>}.
-      </p>
-      {/* Right after starting a return (the form sends the buyer back here with ?return=RT-…). */}
-      {orderReturns.some((ret) => ret.returnCode === justStarted) && (
-        <p className="notice notice-ok mt-5 max-w-3xl" role="status">
-          Your return <strong>{justStarted}</strong> has started. We&apos;ve emailed you the details, and what to do next is{" "}
-          <a href={`#return-${justStarted}`} className="link font-semibold">
-            under your books
-          </a>
-          .
-        </p>
-      )}
-
-      {/* Wide: the books, the tracking and the returns on the left; the money, the address and help
-          on the right. */}
-      <div className="mt-8 grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div className="min-w-0 space-y-12">
-          <section aria-labelledby="parcel">
-            <h2 id="parcel" className="section-title">
-              In this parcel <span className="font-sans text-base font-semibold text-muted">{bookCount === 1 ? "1 book" : `${bookCount} books`}</span>
-            </h2>
-            <div className="mt-4">
-              <OrderItems items={order.items} returned={returned} />
-            </div>
-          </section>
-
-          {/* The parcel's trip, from left to right: every place it passes through, what happened
-              there and when, and the places still ahead of it. */}
-          <section aria-labelledby="tracking">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-              <h2 id="tracking" className="section-title">
-                Tracking
-              </h2>
-              {order.shipment && (
-                <p className="text-sm text-muted">
-                  {order.shipment.carrier}, tracking number <strong className="font-semibold text-ink-soft">{order.shipment.trackingNumber}</strong>
-                </p>
-              )}
-            </div>
-            {order.shipment ? (
-              <div className="mt-4">
-                <RouteTimeline stops={deliveryStops(order, now, timeZone)} label="Where your parcel has been and where it goes next" />
-              </div>
-            ) : (
-              <p className="notice mt-4">Tracking details appear once the parcel is packed.</p>
-            )}
-          </section>
-
-          {orderReturns.length > 0 && (
-            <section id="returns" aria-labelledby="returns-title">
-              <h2 id="returns-title" className="section-title">
-                {orderReturns.length === 1 ? "Your return" : "Your returns"}
-              </h2>
-              <div className="mt-4 space-y-4">
-                {orderReturns.map((ret) => (
-                  <ReturnCard key={ret.id} ret={ret} address={order.shippingAddress} now={now} timeZone={timeZone} />
-                ))}
-              </div>
-            </section>
+      {/* Wide: the headline, the tracking, the books and the returns on the left; the money, the
+          address and help on the right, from the top of the page. */}
+      <div className="mt-3 grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0">
+          <h1 className="page-title">{title}</h1>
+          {/* One sentence: as wide as the column, so it stays on one line wherever it fits. */}
+          <p className="lead max-w-none">
+            {summary} Order {orderNumber(order.id)}
+            {order.paidAt && <>, placed on {formatDate(order.paidAt, timeZone)}</>}.
+          </p>
+          {/* Right after starting a return (the form sends the buyer back here with ?return=RT-…). */}
+          {orderReturns.some((ret) => ret.returnCode === justStarted) && (
+            <p className="notice notice-ok mt-5 max-w-3xl" role="status">
+              Your return <strong>{justStarted}</strong> has started. We&apos;ve emailed you the details, and what to do next is{" "}
+              <a href={`#return-${justStarted}`} className="link font-semibold">
+                under your books
+              </a>
+              .
+            </p>
           )}
 
+          <div className="mt-8 space-y-12">
+            {/* The parcel's trip, from left to right: every place it passes through, what happened
+                there and when, and the places still ahead of it. */}
+            <section aria-labelledby="tracking">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+                <h2 id="tracking" className="section-title">
+                  Tracking
+                </h2>
+                {order.shipment && (
+                  <p className="text-sm text-muted">
+                    {order.shipment.carrier}, tracking number <strong className="font-semibold text-ink-soft">{order.shipment.trackingNumber}</strong>
+                  </p>
+                )}
+              </div>
+              {order.shipment ? (
+                <div className="mt-4">
+                  <RouteTimeline stops={deliveryStops(order, now, timeZone)} label="Where your parcel has been and where it goes next" />
+                </div>
+              ) : (
+                <p className="notice mt-4">Tracking details appear once the parcel is packed.</p>
+              )}
+            </section>
+
+            <section aria-labelledby="parcel">
+              <h2 id="parcel" className="section-title">
+                In this parcel <span className="font-sans text-base font-semibold text-muted">{bookCount === 1 ? "1 book" : `${bookCount} books`}</span>
+              </h2>
+              <div className="mt-4">
+                <OrderItems items={order.items} returned={returned} />
+              </div>
+            </section>
+
+            {orderReturns.length > 0 && (
+              <section id="returns" aria-labelledby="returns-title">
+                <h2 id="returns-title" className="section-title">
+                  {orderReturns.length === 1 ? "Your return" : "Your returns"}
+                </h2>
+                <div className="mt-4 space-y-4">
+                  {orderReturns.map((ret) => (
+                    <ReturnCard key={ret.id} ret={ret} address={order.shippingAddress} now={now} timeZone={timeZone} />
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
 
         <aside className="min-w-0 space-y-4 lg:sticky lg:top-[calc(var(--header-bar)+1.5rem)] lg:self-start" aria-label="About this order">

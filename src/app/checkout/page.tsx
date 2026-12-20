@@ -11,6 +11,7 @@ import { getCurrentCartId, readCartLines } from "@/lib/cart";
 import type { DeliveryZone } from "@/lib/countries";
 import { estimatedArrival } from "@/lib/courier";
 import { when } from "@/lib/dates";
+import { listSavedCards } from "@/lib/saved-cards";
 import { getCurrentUser } from "@/lib/session";
 import { guessCountry, viewerTimeZone } from "@/lib/visitor";
 
@@ -20,11 +21,14 @@ type Props = PageProps<"/checkout">;
 
 export default function CheckoutPage({ searchParams }: Props) {
   return (
+    // One slip down the middle of the page (checkout-form.tsx), like the receipt.
     <main className="wrap page">
-      <h1 className="page-title">Checkout</h1>
-      <Suspense fallback={<div className="skeleton mt-6 h-[32rem]" />}>
-        <Checkout searchParams={searchParams} />
-      </Suspense>
+      <div className="mx-auto max-w-3xl">
+        <h1 className="page-title">Checkout</h1>
+        <Suspense fallback={<div className="skeleton mt-6 h-[40rem] rounded-lg" />}>
+          <Checkout searchParams={searchParams} />
+        </Suspense>
+      </div>
     </main>
   );
 }
@@ -41,9 +45,21 @@ async function Checkout({ searchParams }: Pick<Props, "searchParams">) {
   // Nothing to pay for, or something that has to be sorted out first: the cart page explains it.
   if (lines.length === 0 || lines.some((line) => line.problem)) redirect("/cart");
 
-  const saved = user ? await listAddresses(user.id) : [];
+  const [saved, cards] = await Promise.all([
+    user ? listAddresses(user.id) : [],
+    // The account's saved cards, to pay with one of them right on the checkout. If Stripe can't be
+    // reached just now, the checkout simply offers Stripe's payment page instead.
+    user
+      ? listSavedCards(user.id).catch((error) => {
+          console.error("Could not list the saved cards:", error);
+          return [];
+        })
+      : [],
+  ]);
   const waitsForSupplier = lines.some((line) => line.book.availability !== "in_stock");
   const now = new Date();
+  // A card works until the end of the month printed on it.
+  const expired = (card: { expMonth: number; expYear: number }) => card.expYear * 12 + card.expMonth < now.getFullYear() * 12 + now.getMonth() + 1;
 
   // Coming back from Stripe without paying: fill the form in again from what was entered before,
   // so nobody has to type their address twice. (The snapshot belongs to this very cart.)
@@ -61,6 +77,8 @@ async function Checkout({ searchParams }: Pick<Props, "searchParams">) {
     postalCode: "",
     country,
     shippingMethod: previous?.shippingMethod ?? "standard",
+    // Stripe lists the newest card first: the one most likely meant, unless it has expired.
+    cardId: cards.find((card) => !expired(card))?.id ?? "new",
   };
   if (previous) {
     const address = previous.shippingAddress;
@@ -104,6 +122,14 @@ async function Checkout({ searchParams }: Pick<Props, "searchParams">) {
         lines: addressLines(address),
         phone: address.phone,
         country: address.country,
+        isDefault: address.isDefault,
+      }))}
+      cards={cards.map((card) => ({
+        id: card.id,
+        brand: card.brand,
+        last4: card.last4,
+        expires: `${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}`,
+        expired: expired(card),
       }))}
       // The arrival day for each zone and method: the form picks the one for the chosen country.
       arrives={Object.fromEntries(

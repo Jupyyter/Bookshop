@@ -8,6 +8,7 @@ import { addCard, finishCardSetup, removeCard, startCardSetup } from "@/app/acti
 import { AccountPanel, AddButton } from "@/components/account-panel";
 import { LockIcon } from "@/components/icons";
 import { Modal, ModalBody, ModalFooter } from "@/components/modal";
+import { brandName } from "@/lib/card-brands";
 
 // "Saved cards" on the account page. Adding a card happens in a pop-up with Stripe's card form
 // (the Payment Element): the card number is typed into a frame that belongs to Stripe, so it goes
@@ -16,9 +17,6 @@ import { Modal, ModalBody, ModalFooter } from "@/components/modal";
 
 export type CardView = { id: string; brand: string; last4: string; expMonth: number; expYear: number };
 
-// "visa" → "Visa", "amex" → "American Express": how Stripe names a brand, the way people write it.
-const BRANDS: Record<string, string> = { amex: "American Express", diners: "Diners Club", jcb: "JCB", mastercard: "Mastercard", unionpay: "UnionPay", visa: "Visa" };
-const brandName = (brand: string) => BRANDS[brand] ?? brand.charAt(0).toUpperCase() + brand.slice(1);
 
 // Stripe's script is loaded once, the first time a card form opens.
 let stripeScript: Promise<Stripe | null> | null = null;
@@ -208,7 +206,8 @@ function CardForm({ onDone }: { onDone: () => void }) {
   return (
     <form onSubmit={submit}>
       <ModalBody>
-        <PaymentElement onReady={() => setReady(true)} options={{ layout: "tabs" }} />
+        {/* No Link inside the form: the card is being saved here, with the shop. */}
+        <PaymentElement onReady={() => setReady(true)} options={{ layout: "tabs", wallets: { link: "never" } }} />
         {error && (
           <p role="alert" className="notice notice-error font-medium">
             {error}

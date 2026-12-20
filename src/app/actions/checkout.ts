@@ -9,7 +9,7 @@ import { type AddressErrors, findAddress, parseAddressForm, toStripeAddress } fr
 import { getCurrentCartId, readCartLines } from "@/lib/cart";
 import { retireOpenCheckouts } from "@/lib/orders";
 import { CURRENCY, SHIPPING_LABEL, shippingCentsFor } from "@/lib/pricing";
-import { getOrCreateStripeCustomerId } from "@/lib/saved-cards";
+import { getOrCreateStripeCustomerId, offerOnPaymentPage } from "@/lib/saved-cards";
 import { getCurrentUser } from "@/lib/session";
 import { getStripe } from "@/lib/stripe";
 import { viewerTimeZone } from "@/lib/visitor";
@@ -19,7 +19,7 @@ export type CheckoutState = {
   fieldErrors?: AddressErrors & { email?: string }; // shown under the field they belong to
 } | null;
 
-// "Pay" on the order review. Everything is checked and priced again here, on the server: the
+// "Continue to payment" on the checkout slip. Everything is checked and priced again here, on the server: the
 // browser only showed a form, and nothing it sends decides what anyone pays.
 //
 // No order is created here. What gets saved is a snapshot of this checkout; it becomes an order
@@ -94,6 +94,14 @@ export async function startCheckout(_previous: CheckoutState, form: FormData): P
     // before, and save a new one if you tick the box. Guests just get their email filled in.
     const customer = user ? await getOrCreateStripeCustomerId(user) : undefined;
 
+    // The card picked on the checkout (or "new") is the one Stripe's page starts with. (No choice
+    // was offered if the checkout couldn't list the cards: then the page offers what it would anyway.)
+    const cardChoice = form.get("cardId");
+    if (customer && typeof cardChoice === "string" && !(await offerOnPaymentPage(customer, cardChoice))) {
+      await db.delete(checkouts).where(eq(checkouts.id, checkout.id));
+      return { error: "That card is no longer saved to your account. Choose another one." };
+    }
+
     const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = lines.map((line) => ({
       quantity: line.quantity,
       price_data: {
@@ -113,8 +121,12 @@ export async function startCheckout(_previous: CheckoutState, form: FormData): P
         line_items: lineItems,
         customer,
         customer_email: customer ? undefined : email,
-        // Show "save my card" on the payment page, and let saved cards be removed there too.
+        // Show "save my card" on the payment page, and let saved cards be removed there too. The saved
+        // card it offers is the one picked on the checkout (offerOnPaymentPage, above).
         saved_payment_method_options: customer ? { payment_method_save: "enabled", payment_method_remove: "enabled" } : undefined,
+        // No Link (Stripe's own "Save my information for faster checkout"): the shop keeps cards itself,
+        // and two different "save" boxes on one page only confuse.
+        wallet_options: { link: { display: "never" } },
         // The address was already given at the checkout; it travels with the payment for the bank's records.
         payment_intent_data: {
           shipping: {

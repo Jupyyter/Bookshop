@@ -1,8 +1,8 @@
 # Endleaf, an online bookshop
 
 A bookshop with about 40,900 books, delivered to more than 200 countries: a home page with a book
-of the week and shelves, categories, search with suggestions and filters, cart, checkout with an
-order review, card payments through Stripe, orders tracked step by step on real working days,
+of the week and shelves, categories, search with suggestions and filters, cart, a one-page checkout
+slip, card payments through Stripe, orders tracked step by step on real working days,
 returns and refunds, and an account page with orders (returns included), addresses and saved cards.
 
 Built with Next.js 16 (App Router), React 19, Tailwind CSS 4, Drizzle ORM on PostgreSQL, Better Auth
@@ -52,6 +52,12 @@ Good to know:
 - **Payments are in Stripe's test mode.** Pay with card `4242 4242 4242 4242`, any future date,
   any CVC. `src/lib/stripe.ts` refuses live keys on purpose; that check is the one thing to remove
   if the shop ever takes real money.
+- **Signed in with saved cards, you pick the card on the checkout**, and Stripe's page opens with
+  that card ready: the payment is still confirmed there. Stripe's page can't be told which card to
+  start with, so just before it opens the picked card becomes the only one marked
+  `allow_redisplay: always` (the cards the page offers) and the others `limited`: still saved, just
+  not offered that time (`offerOnPaymentPage` in `src/lib/saved-cards.ts`). "A new card" marks them
+  all `limited`, and the page starts with an empty card form.
 - **Webhook** (optional on your own computer): `stripe listen --forward-to localhost:3000/api/stripe/webhook`
   and put the `whsec_…` it prints in `.env.local`. Without it orders are still created, because
   the thank-you page confirms the payment with Stripe as well. On a real server the webhook is
@@ -125,16 +131,16 @@ What helps, most useful first:
 | `src/components/site-header.tsx`, `department-nav.tsx`, `department-menu.tsx` | The header in its two versions: wide, with the green bar of departments and their drop-downs; narrower, with the menu button. |
 | `src/app/books/[id]/`, `src/components/book-gallery.tsx` | A book's page, with its front, back and spine. |
 | `src/app/account/page.tsx`, `src/components/account-details.tsx`, `address-book.tsx`, `saved-cards.tsx` | The account page and its pop-ups. |
-| `src/components/modal.tsx` | The pop-up every form uses, built like the order review. |
+| `src/components/modal.tsx` | The pop-up every form uses. |
 | `src/app/page.tsx` | The home page. Its sections are listed at the top of the file. |
-| `src/app/checkout/`, `src/components/checkout-form.tsx` | The checkout and the "Check your order" pop-up. |
+| `src/app/checkout/`, `src/components/checkout-form.tsx` | The checkout: one slip with the books, the details and the total, and the pop-up for picking a saved address. |
 | `src/app/actions/checkout.ts`, `src/lib/orders.ts` | Opening the payment page; turning a payment into an order. |
 | `src/lib/courier.ts`, `src/lib/working-days.ts` | The delivery planner: the working days, collection times and the route through the hubs, at home, across Europe and by air. |
 | `src/emails/` | The emails. |
 
 ### An order exists only once it is paid
 
-Pressing **Pay** in the order review does not create an order. It saves a row in `checkouts`: a
+Pressing **Continue to payment** on the checkout does not create an order. It saves a row in `checkouts`: a
 snapshot of what is about to be paid (books, prices, address, delivery), and opens Stripe's page for
 exactly that amount.
 

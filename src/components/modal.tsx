@@ -3,8 +3,8 @@
 import { useEffect, useId, useRef } from "react";
 import { ChevronRightIcon, CloseIcon } from "@/components/icons";
 
-// A pop-up in the style of the order review at the checkout: a title bar that stays at the top,
-// the content, and a bar of buttons that stays at the bottom while the middle scrolls. It closes
+// A pop-up: a title bar that stays at the top, the content, and a bar of buttons that stays at the
+// bottom while the middle scrolls. It closes
 // with Escape, the × button or a click on the dimmed page around it (not while `busy`). While it is
 // open the page behind it doesn't scroll (see html:has(dialog[open]) in globals.css).
 //

@@ -7,8 +7,8 @@ import { CheckIcon, CloseIcon, FilterIcon, SearchIcon } from "@/components/icons
 import { Modal, ModalFooter } from "@/components/modal";
 import type { AppliedFilter, Facet, Scope } from "@/lib/listing";
 
-// The "Filters" button above a list of books, and the pop-up it opens (built like the order review
-// at the checkout). In the pop-up you tick filters from every group, see them collected under
+// The "Filters" button above a list of books, and the pop-up it opens (built like every other
+// pop-up, see modal.tsx). In the pop-up you tick filters from every group, see them collected under
 // "Selected", search for a particular author or publisher, and watch the number of matching
 // books change. Nothing happens to the page until "Show … books": that applies them all at once.
 //
